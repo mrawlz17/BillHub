@@ -1,4 +1,4 @@
-const APP_VERSION='0.7.9';
+const APP_VERSION='0.8.0';
 const DATA_SCHEMA_VERSION=1;
 const REQUIRED_FINANCE_ENGINE_VERSION='1.0.4';
 const FINANCE_ENGINE_FILE='finance-engine-1.0.4.js';
@@ -9,8 +9,8 @@ let financeRuntimeStatus={ok:false,testsPassed:0,detail:'Not checked'};
 const DB_NAME='billhub-db', DB_VERSION=1;
 let db, state=null, lastProjection=[];
 let activeItem=null, editingRuleId=null, editingIncomeId=null, extraRelatedRuleId=null;
-let activeMonthKey=null, pendingRestore=null, undoState=null, toastTimer=null, openFutureMonthKey=null;
-let activeGoalId=null, activeGoalTransferId=null, currentPlanPane='auditPane', auditMonthKey=null;
+let activeMonthKey=null, pendingRestore=null, undoStack=[], toastTimer=null, openFutureMonthKey=null;
+let currentPlanPane='auditPane', auditMonthKey=null;
 let updateGuardNotice=null;
 let updateInfo={status:'checking',latest:null,checkedAt:null,error:null};
 let balanceAllocationDraft={};
@@ -34,7 +34,6 @@ const minBalanceFloor=()=>{
   const n=raw===undefined||raw===null||raw===''?500:Number(raw);
   return Number.isFinite(n)&&n>=0?n:500;
 };
-const goals=()=>Array.isArray(state?.goals)?state.goals:[];
 
 function startupFailure(title,detail){
   const allViews=document.querySelectorAll('#app > section');
@@ -217,7 +216,7 @@ async function armUpdateGuard(reason='refresh'){
 async function verifyUpdateGuard(current){
   const guard=await idbGet('updateGuard');
   if(!guard)return current;
-  // v0.5 protected the original financial core; v0.6 protected goals/settings with
+  // v0.5 protected the original financial core; later releases also protected legacy planning/settings with
   // insertion-order JSON; v0.7+ uses a canonical fingerprint so harmless key order
   // differences cannot trigger a false rollback.
   const currentCore=guard.guardVersion>=3
@@ -267,14 +266,17 @@ function logActivity(action,detail=''){
   state.activity.unshift({id:uid(),at:nowISO(),action,detail});
   state.activity=state.activity.slice(0,60);
 }
-function prepareUndo(label){
+const UNDO_LIMIT=10;
+function currentUndo(){return undoStack.length?undoStack[undoStack.length-1]:null}
+function prepareUndo(label,{preserveAudit=true}={}){
   if(!state)return;
-  undoState={label,state:structuredClone(state)};
+  undoStack.push({label,state:structuredClone(state),preserveAudit});
+  if(undoStack.length>UNDO_LIMIT)undoStack.shift();
 }
 function showToast(text,allowUndo=false){
   clearTimeout(toastTimer);
   $('toastText').textContent=text;
-  $('toastUndoBtn').classList.toggle('hidden',!allowUndo||!undoState);
+  $('toastUndoBtn').classList.toggle('hidden',!allowUndo||!currentUndo());
   $('toast').classList.remove('hidden');
   toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),5000);
 }
@@ -287,14 +289,72 @@ async function commitAction(label,detail,mutator,{toast=true}={}){
   if(toast)showToast(label,true);
 }
 async function undoLastAction(){
-  if(!undoState)return;
-  const label=undoState.label;
-  state=structuredClone(undoState.state);
-  undoState=null;
-  logActivity('Undo',`Reverted: ${label}`);
+  const entry=undoStack.pop();
+  if(!entry)return;
+  const currentActivity=structuredClone(state.activity||[]);
+  const currentBackupMeta=structuredClone(state.backupMeta||{});
+  state=structuredClone(entry.state);
+  if(entry.preserveAudit){
+    state.activity=currentActivity;
+    state.backupMeta=currentBackupMeta;
+  }
+  logActivity('Undo',`Reverted: ${entry.label}`);
   await idbSet('state',state);
   renderAll();
-  showToast(`Undid: ${label}`,false);
+  showToast(`Undid: ${entry.label}`,undoStack.length>0);
+}
+function friendlyStatus(value,type='expense'){
+  const map={upcoming:type==='income'?'Expected':'Upcoming',pending:'Pending',cleared:'Cleared',received:'Received',skipped:'Skipped'};
+  return map[value]||String(value||'').replaceAll('_',' ');
+}
+function shortDate(value){
+  if(!value)return '—';
+  return localDate(value).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+}
+function scheduleText(r){
+  if(!r)return '';
+  if(r.schedule==='monthly_day')return `${r.day}${ordinal(r.day)}`;
+  if(r.schedule==='biweekly')return r.anchor?`every 2 weeks from ${shortDate(r.anchor)}`:'every 2 weeks';
+  if(r.schedule==='second_monday')return '2nd Monday';
+  if(r.schedule==='twice_monthly')return '10th & 25th';
+  return String(r.schedule||'').replaceAll('_',' ');
+}
+function changedParts(before,next,type='expense'){
+  const parts=[];
+  if((before.name||'')!==(next.name||''))parts.push(`Name “${before.name||''}” → “${next.name||''}”`);
+  if(Finance.cents(before.amount||0)!==Finance.cents(next.amount||0))parts.push(`${money(before.amount)} → ${money(next.amount)}`);
+  if((before.date||'')!==(next.date||''))parts.push(`${shortDate(before.date)} → ${shortDate(next.date)}`);
+  if((before.status||'')!==(next.status||''))parts.push(`${friendlyStatus(before.status,type)} → ${friendlyStatus(next.status,type)}`);
+  if((before.category||'')!==(next.category||''))parts.push(`${before.category||'Other'} → ${next.category||'Other'}`);
+  return parts;
+}
+function itemHistoryLabel(before,next){
+  const name=next.name||before.name||'Entry';
+  const nameChanged=(before.name||'')!==(next.name||'');
+  const dateChanged=(before.date||'')!==(next.date||'');
+  const amountChanged=Finance.cents(before.amount||0)!==Finance.cents(next.amount||0);
+  const statusChanged=(before.status||'')!==(next.status||'');
+  const categoryChanged=(before.category||'')!==(next.category||'');
+  const changeCount=[nameChanged,dateChanged,amountChanged,statusChanged,categoryChanged].filter(Boolean).length;
+  if(changeCount===1&&nameChanged)return `${name} renamed`;
+  if(changeCount===1&&dateChanged)return `${name} moved`;
+  if(changeCount===1&&amountChanged)return `${name} amount updated`;
+  if(changeCount===1&&statusChanged)return `${name} marked ${friendlyStatus(next.status,next.type||before.type)}`;
+  if(changeCount===1&&categoryChanged)return `${name} category updated`;
+  return `${name} updated`;
+}
+function legacyActivityTitle(action){
+  const map={
+    'Month entry updated':'Entry adjusted',
+    'Recurring bill updated':'Recurring bill updated',
+    'Recurring income updated':'Income schedule updated',
+    'Balance updated':'Balance reconciled',
+    'Extra added':'One-time expense added',
+    'Catch-up added':'Catch-up payment added',
+    'Entry deleted':'One-time entry deleted',
+    'Month skipped':'Occurrence skipped'
+  };
+  return map[action]||action;
 }
 
 function addMonths(date,n){const d=new Date(date);d.setMonth(d.getMonth()+n);return d}
@@ -400,132 +460,6 @@ function monthMathHTML(m){
    <div><span>Ending</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>`;
 }
 
-function forecastBounds(months=FORECAST_MONTHS){
- const checkpoint=state.balance.updatedAt?new Date(state.balance.updatedAt):new Date();
- const start=new Date(checkpoint);start.setHours(12,0,0,0);
- const end=new Date(start.getFullYear(),start.getMonth()+months,0,12);
- return {start,end,minISO:isoDate(start),maxISO:isoDate(end)};
-}
-function goalMonthCount(targetISO){
- const checkpoint=state.balance.updatedAt?new Date(state.balance.updatedAt):new Date();
- const target=localDate(targetISO);
- const diff=(target.getFullYear()-checkpoint.getFullYear())*12+(target.getMonth()-checkpoint.getMonth())+1;
- return Math.max(1,Math.min(60,diff));
-}
-function goalTransferDates(targetISO){
- const checkpoint=state.balance.updatedAt?new Date(state.balance.updatedAt):new Date();
- checkpoint.setHours(12,0,0,0);
- const target=localDate(targetISO);
- if(target<checkpoint)return [];
- const dates=[];
- const count=goalMonthCount(targetISO);
- for(let i=0;i<count;i++){
-   const y=checkpoint.getFullYear(),m=checkpoint.getMonth()+i;
-   const last=new Date(y,m+1,0,12);
-   const candidate=(last>target)?target:last;
-   if(candidate>=checkpoint)dates.push(isoDate(candidate));
- }
- return [...new Set(dates)];
-}
-function goalBaseItems(targetISO){
- const months=goalMonthCount(targetISO);
- return projectedItems(months+1).filter(x=>x.date<=targetISO && !['cleared','received','skipped'].includes(x.status));
-}
-function sortedPlanningEvents(items,transfers=[]){
- const base=items.map(x=>({date:x.date,type:x.type,amount:+x.amount,order:x.type==='income'?0:1}));
- const tx=transfers.map(x=>({date:x.date,type:'expense',amount:+x.amount,order:2}));
- return [...base,...tx].sort((a,b)=>a.date.localeCompare(b.date)||a.order-b.order);
-}
-function futureMinimumAfter(items,transfers,candidateISO,targetISO){
- let bal=+state.balance.amount||0;
- const events=sortedPlanningEvents(items,transfers).filter(x=>x.date<=targetISO);
- let idx=0;
- while(idx<events.length && events[idx].date<=candidateISO){
-   const x=events[idx++];bal+=x.type==='income'?x.amount:-Math.abs(x.amount);
- }
- let low=bal,lowDate=candidateISO;
- for(;idx<events.length;idx++){
-   const x=events[idx];bal+=x.type==='income'?x.amount:-Math.abs(x.amount);
-   if(bal<low){low=bal;lowDate=x.date}
- }
- return {low,lowDate,ending:bal};
-}
-function goalTransferStats(goal){
- const related=(state.manualItems||[]).filter(x=>x.kind==='savings_transfer'&&x.relatedGoalId===goal.id&&x.status!=='skipped');
- const completed=related.filter(x=>x.status==='cleared').reduce((sum,x)=>sum+Math.abs(+x.amount),0);
- const scheduled=related.filter(x=>x.status!=='cleared'&&(!goal.targetDate||x.date<=goal.targetDate)).reduce((sum,x)=>sum+Math.abs(+x.amount),0);
- return {completed,scheduled,items:related};
-}
-function savingsPlanForGoal(goal){
- const target=Math.max(0,+goal.targetAmount||0),startingSaved=Math.max(0,+goal.savedAmount||0),tx=goalTransferStats(goal);
- const saved=startingSaved+tx.completed,committed=saved+tx.scheduled;
- const remaining=Math.max(0,target-committed),floor=minBalanceFloor();
- const targetISO=goal.targetDate;
- const checkpointISO=state.balance.updatedAt?isoDate(new Date(state.balance.updatedAt)):todayISO();
- if(target<=saved)return {floor,saved,scheduled:tx.scheduled,remaining:0,plannedTotal:0,short:0,schedule:[],status:'funded',months:0};
- if(!targetISO||targetISO<checkpointISO){
-   return {floor,saved,scheduled:tx.scheduled,remaining,plannedTotal:0,short:remaining,schedule:[],status:'past',months:0};
- }
- if(remaining<=0)return {floor,saved,scheduled:tx.scheduled,remaining:0,plannedTotal:0,short:0,schedule:[],status:'scheduled',months:goalTransferDates(targetISO).length};
- const items=goalBaseItems(targetISO),dates=goalTransferDates(targetISO),schedule=[];
- let left=remaining;
- for(const date of dates){
-   const future=futureMinimumAfter(items,schedule,date,targetISO);
-   const safe=Math.max(0,Math.floor((future.low-floor+1e-9)*100)/100);
-   const amount=Math.min(left,safe);
-   if(amount>=0.01){
-     schedule.push({date,amount});
-     left=Math.max(0,Math.round((left-amount)*100)/100);
-   }
-   if(left<=0.009)break;
- }
- const plannedTotal=Math.round((remaining-left)*100)/100;
- return {floor,saved,scheduled:tx.scheduled,remaining,plannedTotal,short:left,schedule,status:left<=0.009?'ontrack':'short',months:dates.length};
-}
-function goalStatusLabel(plan){
- if(plan.status==='funded')return ['Funded','goal-funded'];
- if(plan.status==='scheduled')return ['Fully scheduled','goal-ontrack'];
- if(plan.status==='past')return ['Past target','goal-danger'];
- if(plan.status==='ontrack')return ['On track','goal-ontrack'];
- return [`Short ${money(plan.short)}`,'goal-warning'];
-}
-function renderGoals(){
- const floor=minBalanceFloor();
- $('goalFloorNote').innerHTML=`<span class="floor-dot"></span>Savings floor <strong>${money(floor)}</strong> <span class="muted">· adjustable in Settings</span>`;
- const list=goals();
- if(!list.length){
-   $('goalsList').innerHTML=`<div class="empty-planning"><strong>No savings goals yet.</strong><span>Create a goal and FlowMap will test it against your cash flow without changing your balance.</span></div>`;
-   return;
- }
- $('goalsList').innerHTML=list.map(g=>{
-   const plan=savingsPlanForGoal(g),target=Math.max(0,+g.targetAmount||0),saved=plan.saved,scheduled=plan.scheduled;
-   const leftToGoal=Math.max(0,target-saved-scheduled),pct=target?Math.min(100,((saved+scheduled)/target)*100):0;
-   const [status,statusClass]=goalStatusLabel(plan);
-   const monthly=plan.months?leftToGoal/plan.months:leftToGoal;
-   const next=plan.schedule[0]||null;
-   const rows=plan.schedule.length?plan.schedule.map(x=>`<div class="goal-plan-row"><span>${dstr(x.date)}</span><strong>+${money(x.amount)}</strong></div>`).join(''):'<div class="muted small goal-plan-empty">No additional safe transfer is recommended yet at the current minimum.</div>';
-   const canSchedule=g.targetDate>=(state.balance.updatedAt?isoDate(new Date(state.balance.updatedAt)):todayISO()) && target>saved;
-   return `<article class="goal-card">
-     <div class="goal-head">
-       <div><h3>${escapeHTML(g.name||'Savings goal')}</h3><div class="muted small">Target ${dstr(g.targetDate)}</div></div>
-       <span class="goal-status ${statusClass}">${status}</span>
-     </div>
-     <div class="goal-progress"><span style="width:${pct}%"></span></div>
-     <div class="goal-metrics goal-metrics-four">
-       <div><span>Saved</span><strong>${money(saved)}</strong></div>
-       <div><span>Scheduled</span><strong>${money(scheduled)}</strong></div>
-       <div><span>Target</span><strong>${money(target)}</strong></div>
-       <div><span>Left</span><strong>${money(leftToGoal)}</strong></div>
-     </div>
-     ${plan.status==='funded'?'<div class="goal-callout safe">Goal funded.</div>':plan.status==='scheduled'?`<div class="goal-callout safe">The remaining goal amount is already scheduled. Those transfers are included in your real forecast.</div>`:plan.status==='past'?'<div class="goal-callout danger">Target date has passed.</div>':plan.status==='ontrack'?`<div class="goal-callout safe">Current cash flow can support the remaining ${money(leftToGoal)} while staying at or above ${money(floor)}.</div>`:`<div class="goal-callout warn">Current plan can safely support ${money(plan.plannedTotal)} more by the target date, leaving ${money(plan.short)} unfunded at the ${money(floor)} floor.</div>`}
-     ${leftToGoal>0&&plan.months?`<div class="goal-insights"><div><span>Average needed</span><strong>${money(monthly)}/mo</strong></div><div><span>Next safe transfer</span><strong>${next?`${money(next.amount)} · ${dstr(next.date)}`:'Not yet'}</strong></div></div>`:''}
-     <details class="goal-plan-details"><summary>Safe-to-save plan</summary><div class="goal-plan-list">${rows}</div><p class="muted small">Recommendations are planning only. Use Schedule Transfer to put one into the real cash-flow forecast.</p></details>
-     <div class="goal-card-actions">${canSchedule?`<button type="button" class="goal-transfer-btn" data-goal-id="${g.id}">Schedule Transfer</button>`:''}<button type="button" class="secondary goal-edit-btn" data-goal-id="${g.id}">Edit Goal</button></div>
-   </article>`;
- }).join('');
- document.querySelectorAll('.goal-edit-btn').forEach(b=>b.addEventListener('click',()=>openGoalDialog(b.dataset.goalId)));
- document.querySelectorAll('.goal-transfer-btn').forEach(b=>b.addEventListener('click',()=>openGoalTransferDialog(b.dataset.goalId)));
-}
 function escapeHTML(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function renderDashboard(){
  $('currentBalance').textContent=money(state.balance.amount);
@@ -714,8 +648,7 @@ function renderPlan(){
  });
  document.querySelectorAll('.plan-pane').forEach(p=>p.classList.toggle('hidden',p.id!==currentPlanPane));
  if(currentPlanPane==='auditPane')renderAudit();
- renderGoals();
- const sortedBills=[...state.bills].sort((a,b)=>{
+ const sortedBills=[...state.bills].filter(b=>b.active!==false).sort((a,b)=>{
    const rank=x=>x.schedule==='monthly_day'?(x.day||99):x.schedule==='second_monday'?8:50;
    return rank(a)-rank(b)||a.name.localeCompare(b.name);
  });
@@ -725,7 +658,8 @@ function renderPlan(){
    <div><strong>${escapeHTML(b.name)}</strong><div class="muted small">${escapeHTML(b.category)} · ${b.kind==='pool'?'Spending pool':'Recurring bill'}</div>${b.paymentUrl?`<a class="bill-site-link" href="${escapeHTML(b.paymentUrl)}" target="_blank" rel="noopener noreferrer" data-bill-site>Open Website ↗</a>`:''}</div>
    <div class="amt">${money(b.amount)}</div>
   </div>`).join(''):'<p class="muted">No recurring bills yet.</p>';
- $('incomeList').innerHTML=state.incomeRules.length?state.incomeRules.map(r=>`
+ const activeIncome=(state.incomeRules||[]).filter(r=>r.active!==false);
+ $('incomeList').innerHTML=activeIncome.length?activeIncome.map(r=>`
   <div class="list-row" data-income-id="${r.id}">
    <div>${r.schedule==='twice_monthly'?'10 / 25':r.schedule==='biweekly'?'2 weeks':'2nd Mon'}</div>
    <div><strong>${r.name}</strong><div class="muted small">${r.schedule.replaceAll('_',' ')}</div></div>
@@ -737,14 +671,16 @@ function renderPlan(){
 }
 function ordinal(n){const s=['th','st','nd','rd'],v=n%100;return (s[(v-20)%10]||s[v]||s[0])}
 function renderReports(){
- const activity=(state.activity||[]).slice(0,15);
+ const activity=(state.activity||[]).slice(0,40);
  $('recentActivity').innerHTML=activity.length?activity.map(a=>`
    <div class="activity-row">
      <div class="activity-time">${new Date(a.at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}<br>${new Date(a.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</div>
-     <div class="activity-main"><strong>${a.action}</strong>${a.detail?`<div class="activity-detail">${a.detail}</div>`:''}</div>
+     <div class="activity-main"><strong>${escapeHTML(legacyActivityTitle(a.action))}</strong>${a.detail?`<div class="activity-detail">${escapeHTML(a.detail)}</div>`:''}</div>
    </div>`).join(''):'<p class="muted">No activity recorded yet.</p>';
- $('undoLastActionBtn').disabled=!undoState;
- $('undoLastActionBtn').title=undoState?`Undo: ${undoState.label}`:'Nothing to undo in this session';
+ const undo=currentUndo();
+ $('undoLastActionBtn').disabled=!undo;
+ $('undoLastActionBtn').textContent=undo?`Undo (${undoStack.length})`:'Undo';
+ $('undoLastActionBtn').title=undo?`Undo: ${undo.label}. ${undoStack.length} reversible action${undoStack.length===1?'':'s'} available this session.`:'Nothing to undo in this session';
 
  $('balanceHistory').innerHTML=(state.balanceHistory||[]).slice().reverse().map(h=>`<div class="history-row"><div>${dstr(h.at)}</div><div class="muted small">${h.note||'Balance checkpoint'}</div><div class="amt">${money(h.amount)}</div></div>`).join('')||'<p class="muted">No balance history yet.</p>';
 }
@@ -820,7 +756,7 @@ $('auditMonthSelect').addEventListener('change',()=>{
 $('saveMinimumBalanceBtn').addEventListener('click',async()=>{
  const value=+$('minimumBalanceInput').value;
  if(!Number.isFinite(value)||value<0){alert('Enter a minimum balance of $0 or more.');return}
- await commitAction('Savings floor updated',money(value),async()=>{
+ await commitAction('Cash safety floor updated',money(value),async()=>{
    state.preferences=state.preferences||{};state.preferences.minimumBalance=Math.round(value*100)/100;
  });
 });
@@ -895,11 +831,12 @@ function canDeleteItem(item){
  if(item.overrideRuleId)return false;
  return ['catchup','extra','reconciliation','savings_transfer'].includes(item.kind)||!item.relatedRuleId;
 }
+function canRenameItem(item){return !!item&&!item.generated&&['extra','catchup'].includes(item.kind)}
 function itemContextText(item,rule){
  if(item.kind==='catchup')return `One-time catch-up payment${rule?` tied to ${rule.name}`:''}. Deleting it removes only this entry.`;
  if(item.kind==='extra')return 'One-time extra. Deleting it removes only this entry.';
  if(item.kind==='reconciliation')return 'Balance-reconciliation entry created from an unexplained bank-balance difference.';
- if(item.kind==='savings_transfer'){const g=goals().find(x=>x.id===item.relatedGoalId);return `Savings transfer${g?` for ${g.name}`:''}. It reduces checking in the forecast but is not counted as spending.`}
+ if(item.kind==='savings_transfer')return 'Savings transfer. It reduces checking in the forecast but is not counted as spending.'
  if(item.overrideRuleId)return `${new Date((item.overrideMonth||item.date.slice(0,7))+'-01T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'})} only — month-specific override${rule?` for ${rule.name}`:''}. Future months keep the recurring default.`;
  if(rule)return `Recurring default: ${money(rule.amount)}. Saving here changes this occurrence only; future months keep the recurring default.`;
  return 'This is a one-time item. Changes apply only to this entry.';
@@ -910,6 +847,9 @@ function openItemDialog(id){
  const rule=recurringRuleForItem(item);
  $('itemDialogTitle').textContent=item.name;
  $('itemTypeSummary').innerHTML=entryTags(item);
+ const renameable=canRenameItem(item);
+ $('itemNameLabel').classList.toggle('hidden',!renameable);
+ $('itemName').value=renameable?(item.name||''):'';
  $('itemAmount').value=(+item.amount||0).toFixed(2);
  $('itemDate').value=item.date;
  $('itemCategory').value=item.category||'Other';
@@ -929,13 +869,23 @@ function openItemDialog(id){
 $('closeItemBtn').addEventListener('click',()=>{$('itemDialog').close();activeItem=null});
 $('itemForm').addEventListener('submit',async e=>{
  e.preventDefault();if(!activeItem)return;
- const originalName=activeItem.name;
- await commitAction('Month entry updated',`${originalName} · ${$('itemDate').value}`,async()=>{
+ const before={...activeItem};
+ const next={...before,
+   name:canRenameItem(activeItem)?($('itemName').value.trim()||before.name):before.name,
+   amount:Math.abs(+$('itemAmount').value||0),
+   date:$('itemDate').value,
+   category:$('itemCategory').value,
+   status:$('itemStatus').value
+ };
+ const parts=changedParts(before,next,before.type);
+ const label=itemHistoryLabel(before,next);
+ await commitAction(label,parts.length?parts.join(' · '):`${next.name} · no financial values changed`,async()=>{
    const m=materializeOccurrence(activeItem);
-   m.amount=Math.abs(+$('itemAmount').value||0);
-   m.date=$('itemDate').value;
-   m.category=$('itemCategory').value;
-   m.status=$('itemStatus').value;
+   if(canRenameItem(m))m.name=next.name;
+   m.amount=next.amount;
+   m.date=next.date;
+   m.category=next.category;
+   m.status=next.status;
    m.clearedAt=(m.status==='cleared'||m.status==='received')?nowISO():null;
    m.reconciled=false;
  });
@@ -946,7 +896,7 @@ $('skipMonthBtn').addEventListener('click',async()=>{
  const rule=recurringRuleForItem(activeItem);if(!rule)return;
  if(!confirm(`Skip ${activeItem.name} for this occurrence only? Future recurring months will remain unchanged.`))return;
  const name=activeItem.name;
- await commitAction('Month skipped',name,async()=>{
+ await commitAction(`${name} skipped`,`${shortDate(activeItem.date)} occurrence · future recurrence unchanged`,async()=>{
    const m=materializeOccurrence(activeItem);
    m.originalAmount=m.originalAmount||m.amount;
    m.amount=0;m.status='skipped';m.clearedAt=null;m.reconciled=true;
@@ -957,7 +907,7 @@ $('deleteItemBtn').addEventListener('click',async()=>{
  if(!activeItem||!canDeleteItem(activeItem))return;
  const name=activeItem.name;
  if(!confirm(`Delete “${name}”? This removes only this one-time/manual entry.`))return;
- await commitAction('Entry deleted',name,async()=>{
+ await commitAction(`${name} deleted`,'One-time/manual entry removed',async()=>{
    state.manualItems=(state.manualItems||[]).filter(x=>x.id!==activeItem.id);
  });
  $('itemDialog').close();activeItem=null;
@@ -984,7 +934,7 @@ $('addCatchupBtn').addEventListener('click',()=>{
 
 $('updateBalanceBtn').addEventListener('click',()=>{
  balanceAllocationDraft={};
- $('newBalanceInput').value=state.balance.amount.toFixed(2);
+ $('newBalanceInput').value='';
  $('reconcilePreview').classList.add('hidden');
  $('poolAllocationBox').classList.add('hidden');
  $('poolAllocationBox').innerHTML='';
@@ -1048,8 +998,15 @@ function updateBalanceAllocationSummary(diff){
    <span class="misc-label">Misc Daily</span><strong class="${plan.valid?'':'invalid'}">${money(Math.max(0,plan.misc))}</strong>
    ${plan.valid?'':`<span class="invalid">Allocation exceeds bank decrease</span><strong class="invalid">${money(Math.abs(plan.misc))} over</strong>`}`;
 }
+function readRoundedBalanceInput(){
+ const raw=String($('newBalanceInput').value||'').trim();
+ if(!raw)return null;
+ const n=Number(raw);
+ if(!Number.isFinite(n))return null;
+ return n;
+}
 function renderBalanceReconcilePreview({rebuildPools=false}={}){
- const newBal=+$('newBalanceInput').value;if(!Number.isFinite(newBal))return;
+ const newBal=readRoundedBalanceInput();if(newBal===null)return;
  const {expected,diff}=reconcileDelta(newBal);
  if(rebuildPools)renderBalanceAllocationInputs(diff);
  const plan=balanceAllocationPlan(diff);
@@ -1067,6 +1024,12 @@ function renderBalanceReconcilePreview({rebuildPools=false}={}){
 }
 $('newBalanceInput').addEventListener('input',()=>{
  balanceAllocationDraft={};
+ if(!String($('newBalanceInput').value||'').trim()){
+   $('reconcilePreview').classList.add('hidden');
+   $('poolAllocationBox').classList.add('hidden');
+   $('poolAllocationBox').innerHTML='';
+   return;
+ }
  renderBalanceReconcilePreview({rebuildPools:true});
 });
 $('poolAllocationBox').addEventListener('input',e=>{
@@ -1077,7 +1040,8 @@ $('poolAllocationBox').addEventListener('input',e=>{
 });
 $('balanceForm').addEventListener('submit',async e=>{
  e.preventDefault();
- const newBal=+$('newBalanceInput').value;if(!Number.isFinite(newBal))return;
+ const newBal=readRoundedBalanceInput();if(newBal===null)return;
+ if(!Number.isInteger(newBal)||Math.abs(newBal%10)>0.0001){alert('Enter the bank balance rounded to the nearest $10 (for example, 1430).');return}
  const preview=reconcileDelta(newBal);
  const plan=balanceAllocationPlan(preview.diff);
  if(!plan.valid){alert('Pool allocations cannot exceed the bank-balance decrease.');return}
@@ -1095,7 +1059,7 @@ $('balanceForm').addEventListener('submit',async e=>{
  const detailParts=[`${money(oldBal)} → ${money(newBal)}`,...allocLabels];
  if(residualDiff<-.009)detailParts.push(`Misc ${money(Math.abs(residualDiff))}`);
  if(residualDiff>.009)detailParts.push(`Credit ${money(residualDiff)}`);
- await commitAction('Balance updated',detailParts.join(' · '),async()=>{
+ await commitAction('Balance reconciled',detailParts.join(' · '),async()=>{
    // Preserve recurring obligations/income crossed by the new checkpoint first.
    materializeDueRecurringItems(todayISO());
    const {events,diff}=reconcileDelta(newBal);
@@ -1149,72 +1113,11 @@ $('extraForm').addEventListener('submit',async e=>{
  const status=$('extraStatus').value;
  const name=$('extraName').value.trim();
  const kind=extraRelatedRuleId?'catchup':'extra';
- await commitAction(kind==='catchup'?'Catch-up added':'Extra added',name,async()=>{
-   state.manualItems.push({id:uid(),type:'expense',kind,name,amount:+$('extraAmount').value,date:$('extraDate').value,category:$('extraCategory').value,status,relatedRuleId:extraRelatedRuleId||null,clearedAt:status==='cleared'?nowISO():null,reconciled:false,generated:false});
+ const extraAmount=Math.abs(+$('extraAmount').value||0),extraDate=$('extraDate').value,extraCategory=$('extraCategory').value;
+ await commitAction(kind==='catchup'?`${name} catch-up added`:`${name} added`,`${money(extraAmount)} · ${shortDate(extraDate)} · ${extraCategory} · ${friendlyStatus(status)}`,async()=>{
+   state.manualItems.push({id:uid(),type:'expense',kind,name,amount:extraAmount,date:extraDate,category:extraCategory,status,relatedRuleId:extraRelatedRuleId||null,clearedAt:status==='cleared'?nowISO():null,reconciled:false,generated:false});
  });
  $('extraDialog').close();e.target.reset();extraRelatedRuleId=null;
-});
-
-$('addGoalBtn').addEventListener('click',()=>openGoalDialog(null));
-function openGoalDialog(id=null){
- activeGoalId=id;$('goalForm').reset();
- const g=id?goals().find(x=>x.id===id):null;
- $('goalDialogTitle').textContent=g?'Edit savings goal':'Add savings goal';
- $('deleteGoalBtn').classList.toggle('hidden',!g);
- if(g){
-   $('goalName').value=g.name||'';$('goalTargetAmount').value=g.targetAmount||'';$('goalTargetDate').value=g.targetDate||'';$('goalSavedAmount').value=g.savedAmount||0;
- }else{
-   $('goalSavedAmount').value='0';
- }
- $('goalTargetDate').min=state.balance.updatedAt?isoDate(new Date(state.balance.updatedAt)):todayISO();
- $('goalDialog').showModal();focusDialogTitle('goalDialogTitle');
-}
-$('cancelGoalBtn').addEventListener('click',()=>{$('goalDialog').close();activeGoalId=null});
-$('goalForm').addEventListener('submit',async e=>{
- e.preventDefault();
- const name=$('goalName').value.trim(),targetAmount=+$('goalTargetAmount').value,targetDate=$('goalTargetDate').value,savedAmount=Math.max(0,+$('goalSavedAmount').value||0);
- if(!name||!Number.isFinite(targetAmount)||targetAmount<=0||!targetDate)return;
- const label=activeGoalId?'Savings goal updated':'Savings goal added';
- await commitAction(label,`${name} · ${money(targetAmount)}`,async()=>{
-   state.goals=Array.isArray(state.goals)?state.goals:[];
-   if(activeGoalId){const g=state.goals.find(x=>x.id===activeGoalId);if(g)Object.assign(g,{name,targetAmount,targetDate,savedAmount,updatedAt:nowISO()})}
-   else state.goals.push({id:uid(),name,targetAmount,targetDate,savedAmount,createdAt:nowISO(),updatedAt:nowISO()});
- });
- $('goalDialog').close();activeGoalId=null;
-});
-$('deleteGoalBtn').addEventListener('click',async()=>{
- if(!activeGoalId)return;
- const g=goals().find(x=>x.id===activeGoalId);if(!g)return;
- if(!confirm(`Delete savings goal “${g.name}”? This does not affect your balance or cash-flow entries.`))return;
- await commitAction('Savings goal deleted',g.name,async()=>{state.goals=goals().filter(x=>x.id!==activeGoalId)});
- $('goalDialog').close();activeGoalId=null;
-});
-
-function openGoalTransferDialog(goalId){
- const g=goals().find(x=>x.id===goalId);if(!g)return;
- activeGoalTransferId=goalId;
- const plan=savingsPlanForGoal(g),suggested=plan.schedule[0]||null;
- $('goalTransferDialogTitle').textContent='Schedule savings transfer';
- $('goalTransferContext').innerHTML=`<strong>${escapeHTML(g.name)}</strong><br><span class="muted">Target ${money(g.targetAmount)} by ${dstr(g.targetDate)} · minimum ${money(minBalanceFloor())}</span>`;
- $('goalTransferAmount').value=suggested?suggested.amount.toFixed(2):'';
- const bounds=forecastBounds(Math.max(FORECAST_MONTHS,goalMonthCount(g.targetDate)));
- $('goalTransferDate').min=bounds.minISO;$('goalTransferDate').max=g.targetDate;
- $('goalTransferDate').value=suggested?suggested.date:bounds.minISO;
- $('goalTransferStatus').value='upcoming';
- $('goalTransferDialog').showModal();focusDialogTitle('goalTransferDialogTitle');
-}
-$('cancelGoalTransferBtn').addEventListener('click',()=>{$('goalTransferDialog').close();activeGoalTransferId=null});
-$('goalTransferForm').addEventListener('submit',async e=>{
- e.preventDefault();
- const g=goals().find(x=>x.id===activeGoalTransferId);if(!g)return;
- const amount=+$('goalTransferAmount').value,date=$('goalTransferDate').value,status=$('goalTransferStatus').value;
- if(!Number.isFinite(amount)||amount<=0||!date)return;
- if(date>g.targetDate){alert('Choose a transfer date on or before the goal target date.');return}
- await commitAction('Savings transfer scheduled',`${g.name} · ${money(amount)}`,async()=>{
-   state.manualItems=state.manualItems||[];
-   state.manualItems.push({id:uid(),type:'transfer',kind:'savings_transfer',name:`${g.name} Savings`,category:'Savings',amount,date,status,relatedGoalId:g.id,clearedAt:null,reconciled:false,generated:false});
- });
- $('goalTransferDialog').close();activeGoalTransferId=null;
 });
 
 $('addBillBtn').addEventListener('click',()=>openRuleDialog(null));
@@ -1222,6 +1125,7 @@ function openRuleDialog(id=null){
  editingRuleId=id;$('ruleForm').reset();
  const r=id?state.bills.find(x=>x.id===id):null;
  $('ruleDialogTitle').textContent=r?'Edit recurring bill':'Add recurring item';
+ $('removeRecurringBtn').classList.toggle('hidden',!r);
  if(r){
    $('ruleName').value=r.name;$('ruleAmount').value=r.amount;$('ruleCategory').value=r.category||'Other';
    $('ruleKind').value=r.kind||'bill';$('ruleSchedule').value=r.schedule||'monthly_day';
@@ -1249,19 +1153,37 @@ $('ruleForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const paymentUrl=normalizePaymentUrl($('rulePaymentUrl').value);
  if(paymentUrl===null){alert('Enter a secure HTTPS website, or leave Payment Website blank.');return}
- const values={name:$('ruleName').value.trim(),amount:+$('ruleAmount').value,category:$('ruleCategory').value,kind:$('ruleKind').value,schedule:$('ruleSchedule').value,day:+$('ruleDay').value||null,anchor:$('ruleAnchor').value||null,paymentUrl,active:true};
- const label=editingRuleId?'Recurring bill updated':'Recurring bill added';
- await commitAction(label,values.name,async()=>{
+ const existing=editingRuleId?state.bills.find(x=>x.id===editingRuleId):null;
+ const values={name:$('ruleName').value.trim(),amount:+$('ruleAmount').value,category:$('ruleCategory').value,kind:$('ruleKind').value,schedule:$('ruleSchedule').value,day:+$('ruleDay').value||null,anchor:$('ruleAnchor').value||null,paymentUrl,active:existing?existing.active!==false:true};
+ let label,detail;
+ if(existing){
+   const parts=[];
+   if(existing.name!==values.name)parts.push(`Name “${existing.name}” → “${values.name}”`);
+   if(Finance.cents(existing.amount)!==Finance.cents(values.amount))parts.push(`${money(existing.amount)} → ${money(values.amount)}`);
+   if(existing.category!==values.category)parts.push(`${existing.category} → ${values.category}`);
+   if(existing.kind!==values.kind)parts.push(`${existing.kind==='pool'?'Spending pool':'Recurring bill'} → ${values.kind==='pool'?'Spending pool':'Recurring bill'}`);
+   if(existing.schedule!==values.schedule||existing.day!==values.day||existing.anchor!==values.anchor)parts.push(`${scheduleText(existing)} → ${scheduleText(values)}`);
+   label=`${values.name} recurring bill updated`;detail=parts.length?parts.join(' · '):'No financial values changed';
+ }else{label=`${values.name} recurring bill added`;detail=`${money(values.amount)} · ${scheduleText(values)} · ${values.category}`}
+ await commitAction(label,detail,async()=>{
    if(editingRuleId){const r=state.bills.find(x=>x.id===editingRuleId);if(r)Object.assign(r,values)}
    else state.bills.push({id:uid(),...values});
  });
  $('ruleDialog').close();e.target.reset();editingRuleId=null;
+});
+$('removeRecurringBtn').addEventListener('click',async()=>{
+ if(!editingRuleId)return;
+ const r=state.bills.find(x=>x.id===editingRuleId);if(!r)return;
+ if(!confirm(`Remove “${r.name}” from recurring bills? Future generated occurrences will stop. Existing cleared history and any already-materialized unresolved entries will remain in the ledger until resolved.`))return;
+ await commitAction(`${r.name} removed from recurring bills`,'Future recurring occurrences stopped; existing financial history preserved.',async()=>{r.active=false});
+ $('ruleDialog').close();$('ruleForm').reset();editingRuleId=null;
 });
 $('addIncomeBtn').addEventListener('click',()=>openIncomeDialog(null));
 function openIncomeDialog(id=null){
  editingIncomeId=id;$('incomeForm').reset();
  const r=id?state.incomeRules.find(x=>x.id===id):null;
  $('incomeDialogTitle').textContent=r?'Edit recurring income':'Add income source';
+ $('removeIncomeBtn').classList.toggle('hidden',!r);
  if(r){$('incomeName').value=r.name;$('incomeAmount').value=r.amount;$('incomeSchedule').value=r.schedule;$('incomeAnchor').value=r.anchor||''}
  $('incomeAnchorField').classList.toggle('hidden',$('incomeSchedule').value!=='biweekly');
  $('incomeDialog').showModal();focusDialogTitle('incomeDialogTitle');
@@ -1269,13 +1191,28 @@ function openIncomeDialog(id=null){
 $('incomeSchedule').addEventListener('change',()=>{$('incomeAnchorField').classList.toggle('hidden',$('incomeSchedule').value!=='biweekly')});
 $('incomeForm').addEventListener('submit',async e=>{
  e.preventDefault();
- const values={name:$('incomeName').value.trim(),amount:+$('incomeAmount').value,schedule:$('incomeSchedule').value,anchor:$('incomeAnchor').value||null,active:true};
- const label=editingIncomeId?'Recurring income updated':'Recurring income added';
- await commitAction(label,values.name,async()=>{
+ const existing=editingIncomeId?state.incomeRules.find(x=>x.id===editingIncomeId):null;
+ const values={name:$('incomeName').value.trim(),amount:+$('incomeAmount').value,schedule:$('incomeSchedule').value,anchor:$('incomeAnchor').value||null,active:existing?existing.active!==false:true};
+ let label,detail;
+ if(existing){
+   const parts=[];
+   if(existing.name!==values.name)parts.push(`Name “${existing.name}” → “${values.name}”`);
+   if(Finance.cents(existing.amount)!==Finance.cents(values.amount))parts.push(`${money(existing.amount)} → ${money(values.amount)}`);
+   if(existing.schedule!==values.schedule||existing.anchor!==values.anchor)parts.push(`${scheduleText(existing)} → ${scheduleText(values)}`);
+   label=`${values.name} income updated`;detail=parts.length?parts.join(' · '):'No financial values changed';
+ }else{label=`${values.name} income added`;detail=`${money(values.amount)} · ${scheduleText(values)}`}
+ await commitAction(label,detail,async()=>{
    if(editingIncomeId){const r=state.incomeRules.find(x=>x.id===editingIncomeId);if(r)Object.assign(r,values)}
    else state.incomeRules.push({id:uid(),...values});
  });
  $('incomeDialog').close();e.target.reset();editingIncomeId=null;
+});
+$('removeIncomeBtn').addEventListener('click',async()=>{
+ if(!editingIncomeId)return;
+ const r=state.incomeRules.find(x=>x.id===editingIncomeId);if(!r)return;
+ if(!confirm(`Remove “${r.name}” from recurring income? Future generated deposits will stop. Existing received history and any already-materialized unresolved entries will remain in the ledger until resolved.`))return;
+ await commitAction(`${r.name} removed from recurring income`,'Future recurring income occurrences stopped; existing financial history preserved.',async()=>{r.active=false});
+ $('incomeDialog').close();$('incomeForm').reset();editingIncomeId=null;
 });
 
 async function importSeedFile(f){
@@ -1284,7 +1221,7 @@ async function importSeedFile(f){
    let obj=JSON.parse(await f.text());
    if(!obj.categories)throw new Error('Not FlowMap private data');
    obj=normalizeStateInMemory(obj);
-   state=obj;undoState=null;logActivity('Private data imported',f.name);
+   state=obj;undoStack=[];logActivity('Private data imported',f.name);
    await idbSet('state',state);renderAll();showToast('Private data imported',false);
  }catch(err){alert('Could not import private data: '+err.message)}
 }
@@ -1341,10 +1278,9 @@ function showRestorePreview(restored,fileName,fileModifiedAt=null){
    <div class="restore-label">Backup created</div><div class="restore-value">${created?new Date(created).toLocaleString():'Unknown'}</div>
    <div class="restore-label">Backup app version</div><div class="restore-value">v${restored.__restoreSourceVersion||restored.version||'Unknown'}</div>
    <div class="restore-label">Balance checkpoint</div><div class="restore-value">${money(restored.balance?.amount||0)}</div>
-   <div class="restore-label">Recurring bills</div><div class="restore-value">${(restored.bills||[]).length}</div>
-   <div class="restore-label">Income sources</div><div class="restore-value">${(restored.incomeRules||[]).length}</div>
-   <div class="restore-label">Savings goals</div><div class="restore-value">${(restored.goals||[]).length}</div>
-   <div class="restore-label">Savings floor</div><div class="restore-value">${money(restored.preferences?.minimumBalance??500)}</div>`;
+   <div class="restore-label">Recurring bills</div><div class="restore-value">${(restored.bills||[]).filter(x=>x.active!==false).length}</div>
+   <div class="restore-label">Income sources</div><div class="restore-value">${(restored.incomeRules||[]).filter(x=>x.active!==false).length}</div>
+   <div class="restore-label">Cash safety floor</div><div class="restore-value">${money(restored.preferences?.minimumBalance??500)}</div>`;
  $('restorePreviewDialog').showModal();focusDialogTitle('restorePreviewTitle');
 }
 async function handleRestoreFile(f,input){
@@ -1359,13 +1295,13 @@ $('cancelRestoreBtn').addEventListener('click',()=>{$('restorePreviewDialog').cl
 $('confirmRestoreBtn').addEventListener('click',async()=>{
  if(!pendingRestore)return;
  const fileName=pendingRestore.fileName;
- if(state)prepareUndo('Restore backup');
+ if(state)prepareUndo('Restore backup',{preserveAudit:false});
  state=structuredClone(pendingRestore.state);
  delete state.__restoreSourceVersion;
  state.activity=state.activity||[];
  logActivity('Backup restored',fileName);
  await idbSet('state',state);
- pendingRestore=null;$('restorePreviewDialog').close();renderAll();showToast('Backup restored',!!undoState);
+ pendingRestore=null;$('restorePreviewDialog').close();renderAll();showToast('Backup restored',!!currentUndo());
 });
 
 $('resetBtn').addEventListener('click',()=>{
@@ -1378,7 +1314,7 @@ $('confirmResetBtn').addEventListener('click',async()=>{
  if($('resetConfirmInput').value.trim().toUpperCase()!=='DELETE')return;
  await idbDel('state');
  try{await idbDel('snapshots')}catch(_){ }
- state=null;undoState=null;$('resetDialog').close();renderAll();showToast('Local FlowMap data deleted',false);
+ state=null;undoStack=[];$('resetDialog').close();renderAll();showToast('Local FlowMap data deleted',false);
 });
 
 $('undoLastActionBtn').addEventListener('click',undoLastAction);
