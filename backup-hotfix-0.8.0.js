@@ -1,12 +1,26 @@
-/* FlowMap v0.8.0 emergency backup-export hotfix.
+/* FlowMap v0.8.0 emergency backup-export hotfix v2.
+   2026-11-04
    This file does not alter forecasting, recurring logic, balances, pools,
    the finance engine, database schema, or stored financial records.
-   It only replaces the final encrypted-backup delivery handoff. */
+   It only replaces encrypted-backup preparation/delivery.
+
+   v2 fixes large iOS backups by converting encrypted bytes to Base64 in
+   bounded chunks instead of spreading the entire byte array into one call. */
 (()=>{
   'use strict';
 
-  const HOTFIX_ID='flowmap-backup-hotfix-2026-11-04';
+  const HOTFIX_ID='flowmap-backup-hotfix-2026-11-04-v2';
   let pendingBackup=null;
+
+  function safeB64(buf){
+    const bytes=buf instanceof Uint8Array?buf:new Uint8Array(buf);
+    const CHUNK=0x8000;
+    let binary='';
+    for(let i=0;i<bytes.length;i+=CHUNK){
+      binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+CHUNK,bytes.length)));
+    }
+    return btoa(binary);
+  }
 
   function ensureDialog(){
     let dialog=document.getElementById('backupReadyHotfixDialog');
@@ -91,13 +105,14 @@
     const key=await deriveKey(pass,salt);
     const data=new TextEncoder().encode(JSON.stringify(snapshot));
     const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,data);
+
     const payload={
       format:'flowmap-encrypted-v1',
       app:'FlowMap',
       version:typeof APP_VERSION==='string'?APP_VERSION:'0.8.0',
-      salt:b64(salt),
-      iv:b64(iv),
-      data:b64(ct)
+      salt:safeB64(salt),
+      iv:safeB64(iv),
+      data:safeB64(ct)
     };
 
     const fileName=`FlowMap_Backup_${todayISO()}.bhub.json`;
@@ -157,7 +172,7 @@
         fallback.href=pendingBackup.objectUrl;
         fallback.download=pendingBackup.fileName;
         fallback.classList.remove('hidden');
-        setStatus(`iOS could not open the native Save sheet (${err?.message||'unknown error'}). Use Download backup file below instead.`,true);
+        setStatus(`iOS could not open the native Save sheet (${err?.name||'Error'}: ${err?.message||'unknown error'}). Use Download backup file below instead.`,true);
       }
     }finally{
       saveBtn.disabled=false;
@@ -171,6 +186,7 @@
       const dialog=ensureDialog();
       document.getElementById('backupReadyHotfixStatus').classList.add('hidden');
       document.getElementById('backupReadyHotfixFallback').classList.add('hidden');
+
       const saveBtn=document.getElementById('backupReadyHotfixSave');
       saveBtn.disabled=true;
       saveBtn.textContent='Encrypting…';
@@ -193,13 +209,11 @@
       document.getElementById('backupReadyHotfixTitle')?.focus();
     }catch(err){
       console.error('FlowMap backup hotfix failed',err);
-      alert('FlowMap could not prepare the encrypted backup. Your financial data was not changed.');
+      alert(`FlowMap could not prepare the encrypted backup (${err?.name||'Error'}: ${err?.message||'unknown error'}). Your financial data was not changed.`);
       cleanupPendingBackup();
     }
   }
 
-  // Capture backup clicks before the original v0.8.0 bubble listeners fire.
-  // This leaves app.js untouched while replacing only the fragile download handoff.
   document.addEventListener('click',event=>{
     const trigger=event.target?.closest?.('#backupBtn,#exportBackupBtn,#backupBeforeResetBtn');
     if(!trigger)return;
@@ -208,5 +222,9 @@
     hotfixExport();
   },true);
 
-  window.FlowMapBackupHotfix={id:HOTFIX_ID,active:true};
+  window.FlowMapBackupHotfix={
+    id:HOTFIX_ID,
+    active:true,
+    largeBackupEncoding:'chunked'
+  };
 })();
