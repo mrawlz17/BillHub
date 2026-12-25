@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="64x64" href="icons/flowmap-64.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=0.8.0" />
+  <link rel="stylesheet" href="styles.css?v=0.9.0" />
 </head>
 <body>
   <header class="topbar">
@@ -16,24 +16,22 @@
       <img src="icons/flowmap-mark.png" alt="" class="brand-mark" />
       <h1><span>Flow</span><span class="brand-map">Map</span></h1>
     </div>
-    <button id="backupBtn" class="iconbtn" title="Export backup">Backup</button>
+    <button id="backupBtn" class="iconbtn" title="Export backup">Back up</button>
   </header>
 
   <main id="app">
     <section id="startupBlockView" class="panel hidden">
       <h2 id="startupBlockTitle">FlowMap stopped safely</h2>
       <p id="startupBlockDetail" class="muted">FlowMap did not start because its finance engine could not be verified.</p>
-      <button id="startupRepairBtn" type="button">Repair App Files</button>
-      <p class="muted small">This refreshes only FlowMap app files and service-worker caches. It does not delete, reset, restore, or rewrite your financial data.</p>
+      <button id="startupRepairBtn" type="button">Repair app files</button>
     </section>
     <section id="setupView" class="panel hidden">
       <h2>Set up FlowMap</h2>
-      <p class="muted">Restore a backup, import private data, or start blank.</p>
       <div class="stack">
-        <label class="filebtn">Restore Backup
+        <label class="filebtn">Restore backup
           <input id="setupRestoreBackupInput" type="file" accept=".bhub,.json,application/json" />
         </label>
-        <label class="filebtn secondary">Import Private Data
+        <label class="filebtn secondary">Import data
           <input id="seedImport" type="file" accept=".json,application/json" />
         </label>
         <button id="startBlankBtn" class="secondary">Start blank</button>
@@ -52,7 +50,6 @@
         <article class="card">
           <div class="label">PENDING</div>
           <div id="pendingOutflows" class="metric">$0.00</div>
-          <div class="muted small">Submitted, not cleared</div>
         </article>
 
         <article class="card">
@@ -72,7 +69,7 @@
       <article class="panel forecast-panel">
         <div class="panel-head">
           <div>
-            <h2>6-Month Forecast</h2>
+            <h2>6-month forecast</h2>
           </div>
           <button id="addExtraBtn" class="secondary compact-btn">+ Extra</button>
         </div>
@@ -83,33 +80,31 @@
     <section id="planView" class="hidden">
       <div class="plan-tabs" role="tablist" aria-label="Plan sections">
         <button type="button" class="plan-tab active" data-plan-pane="auditPane" role="tab" aria-selected="true">Audit</button>
-        <button type="button" class="plan-tab" data-plan-pane="rulesPane" role="tab" aria-selected="false">Bills & Income</button>
+        <button type="button" class="plan-tab" data-plan-pane="rulesPane" role="tab" aria-selected="false">Bills & income</button>
       </div>
 
       <div id="auditPane" class="plan-pane">
         <article class="panel audit-panel">
           <div class="panel-head audit-head">
             <div>
-              <h2>Financial Audit</h2>
-              <p class="muted small">Read-only view of what the production forecast engine is accounting for.</p>
+              <h2>Forecast</h2>
             </div>
             <label class="audit-month-label">Month
               <select id="auditMonthSelect" aria-label="Audit month"></select>
             </label>
           </div>
-          <div class="audit-readonly"><span class="audit-lock">READ ONLY</span><span>This screen cannot edit, save, clear, skip, or create financial records.</span></div>
           <div id="auditMath"></div>
           <div id="auditCoverage"></div>
           <div class="audit-section">
-            <div class="audit-section-head"><h3>Recurring Bills</h3><span id="auditBillsCount" class="muted small"></span></div>
+            <div class="audit-section-head"><h3>Bills</h3><span id="auditBillsCount" class="muted small"></span></div>
             <div id="auditBillsList" class="audit-list"></div>
           </div>
           <div class="audit-section">
-            <div class="audit-section-head"><h3>Expected Income</h3><span id="auditIncomeCount" class="muted small"></span></div>
+            <div class="audit-section-head"><h3>Income</h3><span id="auditIncomeCount" class="muted small"></span></div>
             <div id="auditIncomeList" class="audit-list"></div>
           </div>
           <div class="audit-section">
-            <div class="audit-section-head"><h3>Additional Forecast Items</h3><span id="auditExtrasCount" class="muted small"></span></div>
+            <div class="audit-section-head"><h3>Extras</h3><span id="auditExtrasCount" class="muted small"></span></div>
             <div id="auditExtrasList" class="audit-list"></div>
           </div>
         </article>
@@ -142,49 +137,47 @@
       <article class="panel">
         <div class="panel-head">
           <div>
-            <h2>Activity History</h2>
+            <h2>Activity</h2>
           </div>
           <button id="undoLastActionBtn" class="secondary compact-btn" disabled>Undo</button>
         </div>
         <div id="recentActivity"></div>
       </article>
       <article class="panel">
-        <h2>Balance History</h2>
+        <h2>Balance history</h2>
         <div id="balanceHistory"></div>
       </article>
     </section>
 
     <section id="settingsView" class="hidden">
       <article class="panel">
-        <h2>Backup & Restore</h2>
+        <h2>Backups</h2>
         <div id="backupStatus" class="setting-row"></div>
         <div class="button-grid">
-          <button id="exportBackupBtn">Export Backup</button>
-          <label class="filebtn secondary">Restore Backup
+          <button id="exportBackupBtn">Back up</button>
+          <label class="filebtn secondary">Restore backup
             <input id="restoreBackupInput" type="file" accept=".bhub,.json,application/json" />
           </label>
         </div>
       </article>
 
       <article class="panel">
-        <h2>Cash Safety Floor</h2>
-        <p class="muted small">Sets the minimum checking balance FlowMap uses for low-balance warnings. It never moves money or changes your forecast on its own.</p>
+        <h2>Balance alert</h2>
         <div class="minimum-balance-setting">
-          <label>Minimum Balance
+          <label>Minimum balance
             <input id="minimumBalanceInput" type="number" min="0" step="50" inputmode="decimal" />
           </label>
-          <button id="saveMinimumBalanceBtn" type="button" class="secondary">Save Minimum</button>
+          <button id="saveMinimumBalanceBtn" type="button" class="secondary">Save</button>
         </div>
-        <div id="minimumBalanceStatus" class="muted small"></div>
       </article>
 
 
       <article class="panel">
-        <h2>App Update</h2>
+        <h2>Updates</h2>
         <div class="update-summary">
           <div>
-            <div class="muted small">Installed version</div>
-            <strong id="appVersion">v0.8.0</strong>
+            <div class="muted small">FlowMap</div>
+            <strong id="appVersion">v0.9.0</strong>
             <div class="muted small" style="margin-top:6px">Finance engine</div>
             <strong id="engineVersion">v1.0.4 · Verifying…</strong>
           </div>
@@ -192,19 +185,18 @@
             <span id="updateStatus" class="update-pill">Checking…</span>
           </div>
         </div>
-        <p id="engineDetail" class="muted small">FlowMap verifies the finance engine before loading financial data.</p>
-        <p id="updateDetail" class="muted small">FlowMap checks for a newer version. Financial data is protected during updates.</p>
+        <p id="engineDetail" class="muted small"></p>
+        <p id="updateDetail" class="muted small"></p>
         <div class="button-grid update-buttons">
-          <button id="checkUpdateBtn" class="secondary">Check Update</button>
-          <button id="applyUpdateBtn" class="hidden">Update & Reload</button>
-          <button id="forceRefreshBtn" class="secondary">Force Refresh</button>
+          <button id="checkUpdateBtn" class="secondary">Check for updates</button>
+          <button id="applyUpdateBtn" class="hidden">Update & reload</button>
+          <button id="forceRefreshBtn" class="secondary">Force refresh</button>
         </div>
       </article>
 
       <article class="panel">
-        <h2>Local Data</h2>
-        <p class="muted">Financial data stays in this browser.</p>
-        <button id="resetBtn" class="danger">Reset Data</button>
+        <h2>Local data</h2>
+        <button id="resetBtn" class="danger">Delete all data</button>
       </article>
     </section>
   </main>
@@ -237,7 +229,7 @@
 
   <dialog id="itemDialog">
     <form id="itemForm">
-      <h3 id="itemDialogTitle" tabindex="-1">Edit cash-flow item</h3>
+      <h3 id="itemDialogTitle" tabindex="-1">Edit entry</h3>
       <div id="itemTypeSummary" class="entry-context"></div>
       <div id="itemRuleNote" class="notice"></div>
       <label id="itemNameLabel" class="hidden">Name
@@ -256,10 +248,10 @@
         <select id="itemStatus"></select>
       </label>
       <div class="item-actions">
-        <button id="saveThisMonthBtn" type="submit">Save this month</button>
+        <button id="saveThisMonthBtn" type="submit">Save</button>
         <button id="editRecurringFromItemBtn" type="button" class="secondary">Edit recurring bill</button>
-        <button id="addCatchupBtn" type="button" class="secondary">Add extra / catch-up</button>
-        <button id="skipMonthBtn" type="button" class="secondary danger-outline">Skip this month</button>
+        <button id="addCatchupBtn" type="button" class="secondary">Add extra</button>
+        <button id="skipMonthBtn" type="button" class="secondary danger-outline">Skip payment</button>
         <button id="deleteItemBtn" type="button" class="danger hidden">Delete entry</button>
         <button id="closeItemBtn" type="button" class="secondary">Cancel</button>
       </div>
@@ -268,10 +260,9 @@
 
   <dialog id="balanceDialog">
     <form method="dialog" id="balanceForm">
-      <h3 id="balanceDialogTitle" tabindex="-1">Update Balance</h3>
-      <p class="muted">Enter the cleared bank balance. FlowMap will reconcile the difference.</p>
-      <label>Current balance
-        <input id="newBalanceInput" type="number" step="10" required inputmode="numeric" placeholder="Enter rounded balance" />
+      <h3 id="balanceDialogTitle" tabindex="-1">Update balance</h3>
+      <label>Cleared balance
+        <input id="newBalanceInput" type="number" step="10" required inputmode="numeric" placeholder="$0" />
       </label>
       <div id="reconcilePreview" class="notice hidden"></div>
       <div id="poolAllocationBox" class="pool-allocation-box hidden"></div>
@@ -284,7 +275,7 @@
 
   <dialog id="extraDialog">
     <form method="dialog" id="extraForm">
-      <h3 id="extraDialogTitle" tabindex="-1">Add one-time extra</h3>
+      <h3 id="extraDialogTitle" tabindex="-1">Add extra</h3>
       <label>Name <input id="extraName" required /></label>
       <label>Amount <input id="extraAmount" type="number" step="0.01" required inputmode="decimal" /></label>
       <label>Date <input id="extraDate" type="date" required /></label>
@@ -292,7 +283,7 @@
       <label>Status
         <select id="extraStatus">
           <option value="upcoming">Upcoming</option>
-          <option value="pending">Pending / submitted</option>
+          <option value="pending">Pending</option>
           <option value="cleared">Cleared</option>
         </select>
       </label>
@@ -305,12 +296,12 @@
 
   <dialog id="ruleDialog">
     <form method="dialog" id="ruleForm">
-      <h3 id="ruleDialogTitle" tabindex="-1">Add recurring item</h3>
+      <h3 id="ruleDialogTitle" tabindex="-1">Add bill</h3>
       <input id="ruleType" type="hidden" />
       <label>Name <input id="ruleName" required /></label>
       <label>Amount <input id="ruleAmount" type="number" step="0.01" required /></label>
       <label>Category <select id="ruleCategory"></select></label>
-      <label>Kind
+      <label>Type
         <select id="ruleKind">
           <option value="bill">Recurring bill</option>
           <option value="pool">Spending pool</option>
@@ -318,17 +309,16 @@
       </label>
       <label>Schedule
         <select id="ruleSchedule">
-          <option value="monthly_day">Monthly on day</option>
+          <option value="monthly_day">Monthly</option>
           <option value="biweekly">Every 2 weeks</option>
           <option value="second_monday">Second Monday</option>
         </select>
       </label>
       <label id="dayField">Day of month <input id="ruleDay" type="number" min="1" max="31" /></label>
       <label id="anchorField" class="hidden">Anchor date <input id="ruleAnchor" type="date" /></label>
-      <label>Payment Website <input id="rulePaymentUrl" type="text" inputmode="url" autocapitalize="none" autocomplete="url" placeholder="https://example.com" /></label>
-      <div class="muted small rule-url-note">Optional. Saved only with this recurring item and used from Plan → Bills &amp; Income.</div>
+      <label>Payment website (optional) <input id="rulePaymentUrl" type="text" inputmode="url" autocapitalize="none" autocomplete="url" placeholder="https://example.com" /></label>
       <div class="dialog-actions">
-        <button id="removeRecurringBtn" type="button" class="danger hidden">Remove Recurring Bill</button>
+        <button id="removeRecurringBtn" type="button" class="danger hidden">Remove bill</button>
         <button value="cancel" class="secondary">Cancel</button>
         <button value="default">Save</button>
       </div>
@@ -337,7 +327,7 @@
 
   <dialog id="incomeDialog">
     <form method="dialog" id="incomeForm">
-      <h3 id="incomeDialogTitle" tabindex="-1">Add income source</h3>
+      <h3 id="incomeDialogTitle" tabindex="-1">Add income</h3>
       <label>Name <input id="incomeName" required /></label>
       <label>Amount <input id="incomeAmount" type="number" step="0.01" required /></label>
       <label>Schedule
@@ -349,7 +339,7 @@
       </label>
       <label id="incomeAnchorField" class="hidden">Anchor date <input id="incomeAnchor" type="date" /></label>
       <div class="dialog-actions">
-        <button id="removeIncomeBtn" type="button" class="danger hidden">Remove Income Source</button>
+        <button id="removeIncomeBtn" type="button" class="danger hidden">Remove income</button>
         <button value="cancel" class="secondary">Cancel</button>
         <button value="default">Save</button>
       </div>
@@ -362,7 +352,7 @@
       <div id="restorePreviewBody" class="restore-preview"></div>
       <div class="dialog-actions">
         <button id="cancelRestoreBtn" type="button" class="secondary">Cancel</button>
-        <button id="confirmRestoreBtn" type="button">Restore this backup</button>
+        <button id="confirmRestoreBtn" type="button">Restore</button>
       </div>
     </div>
   </dialog>
@@ -371,21 +361,20 @@
     <div class="dialog-shell">
       <h3 id="resetDialogTitle" tabindex="-1">Delete all local FlowMap data?</h3>
       <div class="danger-notice">
-        This permanently removes the balance history, recurring bills, income rules, month overrides, extras, cash-safety setting, and local activity stored in this browser. Your backup files are not affected.
+        This permanently deletes FlowMap data in this browser. Saved backups are unaffected.
       </div>
       <button id="backupBeforeResetBtn" type="button" class="secondary full-btn">Back up first</button>
-      <label class="confirm-label">Type <strong>DELETE</strong> to enable the final reset
+      <label class="confirm-label">Type <strong>DELETE</strong> to confirm
         <input id="resetConfirmInput" autocomplete="off" autocapitalize="characters" />
       </label>
       <div class="dialog-actions">
         <button id="cancelResetBtn" type="button" class="secondary">Cancel</button>
-        <button id="confirmResetBtn" type="button" class="danger" disabled>Delete All Data</button>
+        <button id="confirmResetBtn" type="button" class="danger" disabled>Delete all data</button>
       </div>
     </div>
   </dialog>
 
   <script id="financeEngineScript" src="finance-engine-1.0.4.js" integrity="sha256-dcCgiea0oWSZJ/JiT9rk5TrBigbvIlWNGK6csbFdZFY="></script>
-  <script src="app.js?v=0.8.0"></script>
-  <script src="backup-hotfix-0.8.0.js?v=1"></script>
+  <script src="app.js?v=0.9.0"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
-const CACHE='flowmap-shell-v0.8.0';
+const CACHE='flowmap-shell-v0.9.0';
 const ASSETS=[
-  './','./index.html','./styles.css?v=0.8.0','./finance-engine-1.0.4.js','./app.js?v=0.8.0','./manifest.webmanifest','./version.json',
+  './','./index.html','./styles.css?v=0.9.0','./finance-engine-1.0.4.js','./app.js?v=0.9.0','./manifest.webmanifest','./version.json',
   './icons/flowmap-64.png','./icons/flowmap-192.png','./icons/flowmap-512.png','./icons/apple-touch-icon.png','./icons/flowmap-mark.png'
 ];
 
@@ -11,7 +11,7 @@ self.addEventListener('install',event=>{
 self.addEventListener('activate',event=>{
   event.waitUntil(
     caches.keys()
-      .then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k))))
+      .then(keys=>Promise.all(keys.filter(k=>k.startsWith('flowmap-shell-')&&k!==CACHE).map(k=>caches.delete(k))))
       .then(()=>self.clients.claim())
   );
 });

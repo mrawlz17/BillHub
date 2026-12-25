@@ -1,4 +1,4 @@
-const APP_VERSION='0.8.0';
+const APP_VERSION='0.9.0';
 const DATA_SCHEMA_VERSION=1;
 const REQUIRED_FINANCE_ENGINE_VERSION='1.0.4';
 const FINANCE_ENGINE_FILE='finance-engine-1.0.4.js';
@@ -9,13 +9,18 @@ let financeRuntimeStatus={ok:false,testsPassed:0,detail:'Not checked'};
 const DB_NAME='billhub-db', DB_VERSION=1;
 let db, state=null, lastProjection=[];
 let activeItem=null, editingRuleId=null, editingIncomeId=null, extraRelatedRuleId=null;
-let activeMonthKey=null, pendingRestore=null, undoStack=[], toastTimer=null, openFutureMonthKey=null;
+let activeMonthKey=null, pendingRestore=null, undoStack=[], toastTimer=null;
+const openMonths=new Set();
+window.addEventListener('pageshow',event=>{
+ if(event.persisted && state){openMonths.clear();renderDashboard()}
+});
 let currentPlanPane='auditPane', auditMonthKey=null;
 let updateGuardNotice=null;
 let updateInfo={status:'checking',latest:null,checkedAt:null,error:null};
 let balanceAllocationDraft={};
 
 const $=id=>document.getElementById(id);
+const stamp=value=>new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(n||0));
 const localDate=d=>{
   if(typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)) return new Date(d+'T12:00:00');
@@ -41,7 +46,7 @@ function startupFailure(title,detail){
   let view=$('startupBlockView');
   if(!view){
     view=document.createElement('section');view.id='startupBlockView';view.className='panel';
-    view.innerHTML='<h2 id="startupBlockTitle">FlowMap stopped safely</h2><p id="startupBlockDetail" class="muted"></p><button id="startupRepairBtn" type="button">Repair App Files</button><p class="muted small">This only refreshes FlowMap app files. It does not delete or change your financial data.</p>';
+    view.innerHTML='<h2 id="startupBlockTitle">FlowMap stopped safely</h2><p id="startupBlockDetail" class="muted"></p><button id="startupRepairBtn" type="button">Repair app files</button><p class="muted small">This only refreshes FlowMap app files. It does not delete or change your financial data.</p>';
     $('app')?.prepend(view);
     $('startupRepairBtn')?.addEventListener('click',repairAppFiles);
   }
@@ -57,12 +62,12 @@ async function repairAppFiles(){
   const btn=$('startupRepairBtn');
   if(btn){btn.disabled=true;btn.textContent='Repairing…'}
   try{
-    if('caches' in window){for(const k of await caches.keys())await caches.delete(k)}
-    if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister()}
+    if('caches' in window){for(const k of await caches.keys())if(k.startsWith('flowmap-shell-'))await caches.delete(k)}
+    if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())if(r.scope===new URL('./',location.href).href)await r.unregister()}
     const u=new URL(window.location.href);u.searchParams.set('flowmapRepair',Date.now().toString());
     window.location.replace(u.toString());
   }catch(err){
-    if(btn){btn.disabled=false;btn.textContent='Repair App Files'}
+    if(btn){btn.disabled=false;btn.textContent='Repair app files'}
     alert('FlowMap could not refresh its app files automatically. Your financial data was not changed.');
   }
 }
@@ -232,7 +237,7 @@ async function verifyUpdateGuard(current){
     return structuredClone(guard.state);
   }
   await idbDel('updateGuard');
-  updateGuardNotice='Update verified — financial data and savings settings unchanged.';
+  updateGuardNotice='Update verified';
   return current;
 }
 
@@ -457,13 +462,13 @@ function monthMathHTML(m){
  return `<div><span>Starting</span><strong>${money(m.opening)}</strong></div>
    <div><span>Income</span><strong class="positive">+${money(m.income)}</strong></div>
    <div><span>Outflow</span><strong>-${money(m.expenses)}</strong></div>
-   <div><span>Ending</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>`;
+   <div><span>End</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>`;
 }
 
 function escapeHTML(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function renderDashboard(){
  $('currentBalance').textContent=money(state.balance.amount);
- $('balanceUpdated').textContent=state.balance.updatedAt?`Updated ${new Date(state.balance.updatedAt).toLocaleString()}`:'Not updated';
+ $('balanceUpdated').textContent=state.balance.updatedAt?`Updated ${stamp(state.balance.updatedAt)}`:'Not updated';
  const p=projection(FORECAST_MONTHS);
  const buckets=monthBuckets(FORECAST_MONTHS);
  lastProjection=p.rows;
@@ -474,19 +479,19 @@ function renderDashboard(){
  $('nextIncomeDate').textContent=ni?`${ni.name} · ${dstr(ni.date)}`:'—';
  const floor=minBalanceFloor();
  $('lowestBalance').textContent=money(p.low);
- $('lowestBalance').className='metric '+(p.low<0?'negative':p.low<floor?'below-floor':'');
+ $('lowestBalance').className='metric '+(p.low<floor?'negative':p.low===floor?'below-floor':'positive');
  $('lowestBalanceDate').textContent=dstr(p.lowDate);
  const floorGap=p.low-floor;
- $('lowestBalanceFloor').textContent=floorGap>=0?`${money(floorGap)} above ${money(floor)} minimum`:`${money(Math.abs(floorGap))} below ${money(floor)} minimum`;
- $('lowestBalanceFloor').className=`muted small floor-status ${floorGap<0?'below-floor-text':'safe-floor-text'}`;
+ $('lowestBalanceFloor').textContent=floorGap===0?'At minimum':floorGap>0?`${money(floorGap)} above ${money(floor)} minimum`:`${money(Math.abs(floorGap))} below ${money(floor)} minimum`;
+ $('lowestBalanceFloor').className=`muted small floor-status ${floorGap<0?'negative':floorGap===0?'below-floor-text':'safe-floor-text'}`;
 
  $('monthCards').innerHTML=buckets.map((m,index)=>{
    const current=index===0;
-   const open=current||openFutureMonthKey===m.key;
+   const open=openMonths.has(m.key);
    const titleBadge=current?'<span class="current-pill">Current</span>':(m.threePaySources.length?`<span class="payday-badge">3× ${m.threePaySources.join(', ')}</span>`:'');
-   const toggleAttrs=current?'':`data-toggle-month="${m.key}" role="button" tabindex="0" aria-expanded="${open}"`;
+   const toggleAttrs=`data-toggle-month="${m.key}" role="button" tabindex="0" aria-expanded="${open}"`;
    return `<section class="forecast-accordion ${current?'current-month':''} ${open?'open':''}">
-     <div class="forecast-summary ${current?'':'forecast-toggle'}" ${toggleAttrs}>
+     <div class="forecast-summary forecast-toggle" ${toggleAttrs}>
        <div class="forecast-summary-top">
          <div class="forecast-title-line"><strong>${m.longLabel}</strong>${titleBadge}</div>
          <div class="forecast-net ${m.net<0?'negative':'positive'}">${m.net>=0?'+':''}${money(m.net)}</div>
@@ -497,10 +502,10 @@ function renderDashboard(){
          <div><span>Outflow</span><strong>-${money(m.expenses)}</strong></div>
          <div><span>End</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>
        </div>
-       ${current?'':`<span class="forecast-caret" aria-hidden="true">${open?'−':'+'}</span>`}
+       <span class="forecast-caret" aria-hidden="true">${open?'−':'+'}</span>
      </div>
      <div class="forecast-body ${open?'':'hidden'}">
-       <div class="month-cash-list">${m.items.length?m.items.map(x=>cashItemHTML(x)).join(''):'<div class="empty-month">No remaining activity.</div>'}</div>
+       <div class="month-cash-list">${m.items.length?m.items.map(x=>cashItemHTML(x)).join(''):'<div class="empty-month">No remaining entries</div>'}</div>
      </div>
    </section>`;
  }).join('');
@@ -509,8 +514,12 @@ function renderDashboard(){
  document.querySelectorAll('#monthCards [data-toggle-month]').forEach(el=>{
    const toggle=()=>{
      const key=el.dataset.toggleMonth;
-     openFutureMonthKey=openFutureMonthKey===key?null:key;
-     renderDashboard();
+     const open=!openMonths.has(key);
+     if(open)openMonths.add(key);else openMonths.delete(key);
+     el.setAttribute('aria-expanded',String(open));
+     el.querySelector('.forecast-caret').textContent=open?'−':'+';
+     el.parentElement.classList.toggle('open',open);
+     el.nextElementSibling.classList.toggle('hidden',!open);
    };
    el.addEventListener('click',toggle);
    el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}});
@@ -550,16 +559,15 @@ function auditOccurrenceRow(expected,checkpointISO,projectedRows){
    else if(override.status==='cleared'){status='Cleared';statusClass='cleared'}
    else if(override.status==='received'){status='Received';statusClass='received'}
    else {status='Upcoming';statusClass='upcoming'}
-   if(override.date!==expected.date&&override.status!=='skipped')note=`Moved to ${dstr(override.date)}`;
-   if(Math.abs((+override.amount||0)-(+expected.amount||0))>=0.005)note=[note,`Rule ${money(expected.amount)}`].filter(Boolean).join(' · ');
+   if(Math.abs((+override.amount||0)-(+expected.amount||0))>=0.005)note=[note,`Default ${money(expected.amount)}`].filter(Boolean).join(' · ');
  }else if(expected.date<checkpointISO){
-   status='In checkpoint';statusClass='checkpoint';effective=expected;
-   note='Older than the current bank-balance checkpoint. This audit does not independently prove its historical payment status.';
+   status='Before balance update';statusClass='checkpoint';effective=expected;
+   note='Status unverified';
  }else if(projected){
    status=projected.status==='pending'?'Pending':'Upcoming';statusClass=projected.status==='pending'?'pending':'upcoming';effective=projected;
  }else{
    status='Missing';statusClass='missing';accounted=false;effective=expected;
-   note='Expected by the recurring rule but not represented in the current projection.';
+   note='Missing from forecast';
  }
  return {expected,effective,rule,status,statusClass,accounted,note};
 }
@@ -570,12 +578,12 @@ function auditRowHTML(row){
    ?`${localDate(expected.date).toLocaleDateString('en-US',{month:'short',day:'numeric'})} → ${localDate(x.date).toLocaleDateString('en-US',{month:'short',day:'numeric'})}`
    :localDate(expected.date).toLocaleDateString('en-US',{month:'short',day:'numeric'});
  const detail=row.rule
-   ?`${escapeHTML(expected.category||row.rule.category||'')}${expected.type==='expense'?` · ${row.rule.kind==='pool'?'Spending pool':'Recurring bill'}`:''}`
+   ?`${escapeHTML(expected.category||row.rule.category||'')}${row.rule.kind==='pool'?' · Pool':''}`
    :escapeHTML(expected.category||'');
  return `<div class="audit-row ${row.statusClass}">
    <div class="audit-date">${dateText}</div>
    <div class="audit-main"><strong>${escapeHTML(expected.name)}</strong><div class="muted small">${detail}</div>${row.note?`<div class="audit-note">${escapeHTML(row.note)}</div>`:''}</div>
-   <div class="audit-right"><strong class="${expected.type==='income'?'positive':''}">${expected.type==='income'?'+':'-'}${money(amount)}</strong><span class="audit-status ${row.statusClass}">${row.status}</span></div>
+   <div class="audit-right"><strong class="${expected.type==='income'?'positive':''}">${amount===0?'':expected.type==='income'?'+':'-'}${money(amount)}</strong><span class="audit-status ${row.statusClass}">${row.status}</span></div>
  </div>`;
 }
 function auditExtraRowHTML(x){
@@ -598,33 +606,32 @@ function renderAudit(){
  const remaining=m.items.filter(x=>x.type!=='income'&&x.status!=='pending').reduce((sum,x)=>sum+Math.abs(+x.amount||0),0);
  const tie=Math.round((m.opening+m.income-m.expenses)*100)===Math.round(m.ending*100);
  $('auditMath').innerHTML=`<div class="audit-math-grid">
-   <div><span>${first?'Current balance':'Starting balance'}</span><strong>${money(m.opening)}</strong></div>
+   <div><span>Start</span><strong>${money(m.opening)}</strong></div>
    <div><span>Income</span><strong class="positive">+${money(m.income)}</strong></div>
    <div><span>Outflow</span><strong>-${money(m.expenses)}</strong></div>
-   <div><span>Ending</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>
+   <div><span>End</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>
  </div>
- <div class="audit-outflow-grid"><div><span>Pending</span><strong>${money(pending)}</strong></div><div><span>Upcoming / remaining</span><strong>${money(remaining)}</strong></div><div><span>Total future outflow</span><strong>${money(m.expenses)}</strong></div></div>
- <div class="audit-equation ${tie?'ok':'bad'}"><strong>${money(m.opening)} + ${money(m.income)} − ${money(m.expenses)} = ${money(m.ending)}</strong><span>${tie?'TIES OUT ✓':'DOES NOT TIE OUT'}</span></div>`;
+ <div class="audit-outflow-grid"><div><span>Pending</span><strong>${money(pending)}</strong></div><div><span>Upcoming</span><strong>${money(remaining)}</strong></div></div>`;
 
  const {start,end}=auditMonthRange(m.key),checkpointISO=state.balance.updatedAt?isoDate(new Date(state.balance.updatedAt)):todayISO();
  const expectedBills=Finance.genBillOccurrences(state,start,end),expectedIncome=Finance.genIncomeOccurrences(state,start,end);
  const projectedRows=projectedItems(FORECAST_MONTHS);
  const billRows=expectedBills.map(x=>auditOccurrenceRow(x,checkpointISO,projectedRows));
  const incomeRows=expectedIncome.map(x=>auditOccurrenceRow(x,checkpointISO,projectedRows));
- const allRows=[...billRows,...incomeRows],missing=allRows.filter(x=>!x.accounted),checkpointOnly=allRows.filter(x=>x.status==='In checkpoint');
+ const allRows=[...billRows,...incomeRows],missing=allRows.filter(x=>!x.accounted),checkpointOnly=allRows.filter(x=>x.status==='Before balance update');
  const accounted=allRows.length-missing.length;
  const coverageOK=missing.length===0&&tie;
  $('auditCoverage').innerHTML=`<div class="audit-coverage ${coverageOK?'ok':'warn'}">
-   <div><span>Known recurring coverage</span><strong>${accounted} / ${allRows.length}</strong></div>
-   <div><span>Unexplained missing</span><strong>${missing.length}</strong></div>
-   <div><span>Checkpoint history</span><strong>${checkpointOnly.length}</strong></div>
-   <div><span>Forecast tie-out</span><strong>${tie?'PASS':'FAIL'}</strong></div>
-   <p>${coverageOK?'Every occurrence generated by your active FlowMap rules is represented. Rows marked In checkpoint are older than the current bank-balance checkpoint; they are outside the live forecast and are not an independent proof that the historical bill was paid.':'Review the highlighted audit rows before relying on this month.'}</p>
+   <div><span>Recurring</span><strong>${accounted} / ${allRows.length}</strong></div>
+   <div><span>Missing</span><strong>${missing.length}</strong></div>
+   <div><span>Before balance update</span><strong>${checkpointOnly.length}</strong></div>
+   <div><span>Totals</span><strong>${tie?'Match':'Mismatch'}</strong></div>
+   ${coverageOK?'':'<p>Check missing entries or mismatched totals.</p>'}
  </div>`;
- $('auditBillsCount').textContent=`${billRows.filter(x=>x.accounted).length}/${billRows.length} accounted`;
- $('auditIncomeCount').textContent=`${incomeRows.filter(x=>x.accounted).length}/${incomeRows.length} accounted`;
- $('auditBillsList').innerHTML=billRows.length?billRows.map(auditRowHTML).join(''):'<div class="empty-planning">No recurring bill occurrences this month.</div>';
- $('auditIncomeList').innerHTML=incomeRows.length?incomeRows.map(auditRowHTML).join(''):'<div class="empty-planning">No expected income occurrences this month.</div>';
+ $('auditBillsCount').textContent=`${billRows.filter(x=>x.accounted).length}/${billRows.length}`;
+ $('auditIncomeCount').textContent=`${incomeRows.filter(x=>x.accounted).length}/${incomeRows.length}`;
+ $('auditBillsList').innerHTML=billRows.length?billRows.map(auditRowHTML).join(''):'<div class="empty-planning">No bills</div>';
+ $('auditIncomeList').innerHTML=incomeRows.length?incomeRows.map(auditRowHTML).join(''):'<div class="empty-planning">No income</div>';
 
  const recurringIds=new Set([...expectedBills,...expectedIncome].map(x=>x.id));
  const recurringRuleIds=new Set([...expectedBills,...expectedIncome].map(x=>x.ruleId));
@@ -638,7 +645,7 @@ function renderAudit(){
    return true;
  });
  $('auditExtrasCount').textContent=`${extras.length} item${extras.length===1?'':'s'}`;
- $('auditExtrasList').innerHTML=extras.length?extras.map(auditExtraRowHTML).join(''):'<div class="empty-planning">No additional forecast items this month.</div>';
+ $('auditExtrasList').innerHTML=extras.length?extras.map(auditExtraRowHTML).join(''):'<div class="empty-planning">No extras</div>';
 }
 
 function renderPlan(){
@@ -655,16 +662,16 @@ function renderPlan(){
  $('billsList').innerHTML=sortedBills.length?sortedBills.map(b=>`
   <div class="list-row" data-rule-id="${b.id}">
    <div>${b.schedule==='monthly_day'?`${b.day}${ordinal(b.day)}`:b.schedule==='biweekly'?'2 weeks':'2nd Mon'}</div>
-   <div><strong>${escapeHTML(b.name)}</strong><div class="muted small">${escapeHTML(b.category)} · ${b.kind==='pool'?'Spending pool':'Recurring bill'}</div>${b.paymentUrl?`<a class="bill-site-link" href="${escapeHTML(b.paymentUrl)}" target="_blank" rel="noopener noreferrer" data-bill-site>Open Website ↗</a>`:''}</div>
+   <div><strong>${escapeHTML(b.name)}</strong><div class="muted small">${escapeHTML(b.category)}${b.kind==='pool'?' · Pool':''}</div>${b.paymentUrl?`<a class="bill-site-link" href="${escapeHTML(b.paymentUrl)}" target="_blank" rel="noopener noreferrer" data-bill-site>Website ↗</a>`:''}</div>
    <div class="amt">${money(b.amount)}</div>
-  </div>`).join(''):'<p class="muted">No recurring bills yet.</p>';
+  </div>`).join(''):'<p class="muted">No bills</p>';
  const activeIncome=(state.incomeRules||[]).filter(r=>r.active!==false);
  $('incomeList').innerHTML=activeIncome.length?activeIncome.map(r=>`
   <div class="list-row" data-income-id="${r.id}">
    <div>${r.schedule==='twice_monthly'?'10 / 25':r.schedule==='biweekly'?'2 weeks':'2nd Mon'}</div>
-   <div><strong>${r.name}</strong><div class="muted small">${r.schedule.replaceAll('_',' ')}</div></div>
+   <div><strong>${escapeHTML(r.name)}</strong></div>
    <div class="amt">${money(r.amount)}</div>
-  </div>`).join(''):'<p class="muted">No income sources yet.</p>';
+  </div>`).join(''):'<p class="muted">No income</p>';
  document.querySelectorAll('[data-rule-id]').forEach(el=>el.addEventListener('click',()=>openRuleDialog(el.dataset.ruleId)));
  document.querySelectorAll('[data-bill-site]').forEach(el=>el.addEventListener('click',e=>e.stopPropagation()));
  document.querySelectorAll('[data-income-id]').forEach(el=>el.addEventListener('click',()=>openIncomeDialog(el.dataset.incomeId)));
@@ -672,11 +679,11 @@ function renderPlan(){
 function ordinal(n){const s=['th','st','nd','rd'],v=n%100;return (s[(v-20)%10]||s[v]||s[0])}
 function renderReports(){
  const activity=(state.activity||[]).slice(0,40);
- $('recentActivity').innerHTML=activity.length?activity.map(a=>`
-   <div class="activity-row">
+ $('recentActivity').innerHTML=activity.length?activity.map((a,i)=>`
+   <div class="activity-row${i&&isoDate(new Date(a.at))!==isoDate(new Date(activity[i-1].at))?' new-day':''}">
      <div class="activity-time">${new Date(a.at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}<br>${new Date(a.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</div>
      <div class="activity-main"><strong>${escapeHTML(legacyActivityTitle(a.action))}</strong>${a.detail?`<div class="activity-detail">${escapeHTML(a.detail)}</div>`:''}</div>
-   </div>`).join(''):'<p class="muted">No activity recorded yet.</p>';
+   </div>`).join(''):'<p class="muted">No activity</p>';
  const undo=currentUndo();
  $('undoLastActionBtn').disabled=!undo;
  $('undoLastActionBtn').textContent=undo?`Undo (${undoStack.length})`:'Undo';
@@ -689,35 +696,34 @@ function renderSettings(){
  const last=state.backupMeta?.lastExportAt||null;
  const age=daysSince(last);
  $('backupStatus').innerHTML=`<div class="backup-status-grid">
-   <div><div class="muted small">Last manual backup</div><strong>${last?new Date(last).toLocaleString():'No backup recorded'}</strong></div>
+   <div><div class="muted small">Last backup</div><strong>${last?stamp(last):'None'}</strong></div>
    <div class="backup-age ${age!==null&&age>=14?'backup-warning':''}">${last?(age===0?'Today':`${age} day${age===1?'':'s'} ago`):'Backup recommended'}</div>
- </div>${age!==null&&age>=14?'<div class="muted small backup-warning" style="margin-top:8px">Backup recommended — your last recorded export is more than 14 days old.</div>':''}`;
+ </div>${age!==null&&age>=14?'<div class="muted small backup-warning" style="margin-top:8px">Backup recommended</div>':''}`;
  const floor=minBalanceFloor();
  const floorInput=$('minimumBalanceInput');
  if(document.activeElement!==floorInput)floorInput.value=String(floor);
- $('minimumBalanceStatus').textContent=`Warnings trigger below ${money(floor)}. This setting does not move money or change your balance.`;
  $('appVersion').textContent=`v${APP_VERSION}`;
  const engineEl=$('engineVersion');
  if(engineEl)engineEl.textContent=`v${Finance?.VERSION||'—'} · ${financeRuntimeStatus.ok?'Verified':'Not verified'}`;
  const engineDetail=$('engineDetail');
- if(engineDetail)engineDetail.textContent=financeRuntimeStatus.ok?`${financeRuntimeStatus.testsPassed} startup engine contracts passed. Current-state checks also run read-only at startup.`:financeRuntimeStatus.detail;
+ if(engineDetail)engineDetail.textContent=financeRuntimeStatus.ok?'':financeRuntimeStatus.detail;
  const pill=$('updateStatus'), detail=$('updateDetail'), apply=$('applyUpdateBtn');
  pill.className='update-pill';
  if(updateInfo.status==='available'){
    pill.textContent=`v${updateInfo.latest} available`;pill.classList.add('available');
-   detail.textContent='A newer FlowMap version is available. Your financial data is protected during the update.';
+   detail.textContent='';
    apply.classList.remove('hidden');
  }else if(updateInfo.status==='ok'){
    pill.textContent='Up to date';pill.classList.add('ok');
-   detail.textContent=`Installed v${APP_VERSION}. Last checked ${new Date(updateInfo.checkedAt).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}.`;
+   detail.textContent=`Checked ${new Date(updateInfo.checkedAt).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}.`;
    apply.classList.add('hidden');
  }else if(updateInfo.status==='error'){
    pill.textContent='Check unavailable';pill.classList.add('error');
-   detail.textContent='FlowMap could not check for updates. Retry or use Force Refresh.';
+   detail.textContent='Try again when online.';
    apply.classList.add('hidden');
  }else{
    pill.textContent='Checking…';
-   detail.textContent='FlowMap checks for updates. Financial data is protected during refreshes.';
+   detail.textContent='';
    apply.classList.add('hidden');
  }
 }
@@ -756,7 +762,7 @@ $('auditMonthSelect').addEventListener('change',()=>{
 $('saveMinimumBalanceBtn').addEventListener('click',async()=>{
  const value=+$('minimumBalanceInput').value;
  if(!Number.isFinite(value)||value<0){alert('Enter a minimum balance of $0 or more.');return}
- await commitAction('Cash safety floor updated',money(value),async()=>{
+ await commitAction('Minimum balance updated',money(value),async()=>{
    state.preferences=state.preferences||{};state.preferences.minimumBalance=Math.round(value*100)/100;
  });
 });
@@ -815,9 +821,9 @@ function materializeOccurrence(item){
 }
 function setItemStatusOptions(item){
  if(item.type==='income'){
-   $('itemStatus').innerHTML='<option value="upcoming">Expected</option><option value="received">Received</option><option value="skipped">Skip / not received</option>';
+   $('itemStatus').innerHTML='<option value="upcoming">Upcoming</option><option value="received">Received</option><option value="skipped">Skipped</option>';
  }else{
-   $('itemStatus').innerHTML='<option value="upcoming">Upcoming</option><option value="pending">Pending / submitted</option><option value="cleared">Cleared</option>';
+   $('itemStatus').innerHTML='<option value="upcoming">Upcoming</option><option value="pending">Pending</option><option value="cleared">Cleared</option>';
  }
 }
 function focusDialogTitle(id){
@@ -833,13 +839,11 @@ function canDeleteItem(item){
 }
 function canRenameItem(item){return !!item&&!item.generated&&['extra','catchup'].includes(item.kind)}
 function itemContextText(item,rule){
- if(item.kind==='catchup')return `One-time catch-up payment${rule?` tied to ${rule.name}`:''}. Deleting it removes only this entry.`;
- if(item.kind==='extra')return 'One-time extra. Deleting it removes only this entry.';
- if(item.kind==='reconciliation')return 'Balance-reconciliation entry created from an unexplained bank-balance difference.';
- if(item.kind==='savings_transfer')return 'Savings transfer. It reduces checking in the forecast but is not counted as spending.'
- if(item.overrideRuleId)return `${new Date((item.overrideMonth||item.date.slice(0,7))+'-01T12:00:00').toLocaleDateString('en-US',{month:'long',year:'numeric'})} only — month-specific override${rule?` for ${rule.name}`:''}. Future months keep the recurring default.`;
- if(rule)return `Recurring default: ${money(rule.amount)}. Saving here changes this occurrence only; future months keep the recurring default.`;
- return 'This is a one-time item. Changes apply only to this entry.';
+ if(item.kind==='catchup')return rule?`Extra · ${rule.name}`:'Extra';
+ if(item.kind==='reconciliation')return 'Balance adjustment';
+ if(item.kind==='savings_transfer')return 'Savings transfer';
+ if(item.overrideRuleId||item.ruleId||item.generated)return rule?`This entry only · Default ${money(rule.amount)}`:'This entry only';
+ return '';
 }
 function openItemDialog(id){
  const item=findProjectedItem(id);if(!item)return;
@@ -856,9 +860,10 @@ function openItemDialog(id){
  setItemStatusOptions(item);
  $('itemStatus').value=item.status==='skipped'?'upcoming':(item.status||'upcoming');
  const isPool=item.kind==='pool';
- $('itemAmountLabel').childNodes[0].nodeValue=isPool?'Remaining this period ':'Amount ';
+ $('itemAmountLabel').childNodes[0].nodeValue=isPool?'Remaining ':'Amount ';
  $('itemRuleNote').textContent=itemContextText(item,rule);
  const directRecurringId=item.ruleId||item.overrideRuleId;
+ $('skipMonthBtn').textContent=item.type==='income'?'Skip deposit':'Skip payment';
  $('editRecurringFromItemBtn').classList.toggle('hidden',!directRecurringId);
  $('editRecurringFromItemBtn').textContent=item.type==='income'?'Edit recurring income':'Edit recurring bill';
  $('addCatchupBtn').classList.toggle('hidden',item.type==='income');
@@ -894,7 +899,7 @@ $('itemForm').addEventListener('submit',async e=>{
 $('skipMonthBtn').addEventListener('click',async()=>{
  if(!activeItem)return;
  const rule=recurringRuleForItem(activeItem);if(!rule)return;
- if(!confirm(`Skip ${activeItem.name} for this occurrence only? Future recurring months will remain unchanged.`))return;
+ if(!confirm(`Skip ${activeItem.name} this time only?`))return;
  const name=activeItem.name;
  await commitAction(`${name} skipped`,`${shortDate(activeItem.date)} occurrence · future recurrence unchanged`,async()=>{
    const m=materializeOccurrence(activeItem);
@@ -906,7 +911,7 @@ $('skipMonthBtn').addEventListener('click',async()=>{
 $('deleteItemBtn').addEventListener('click',async()=>{
  if(!activeItem||!canDeleteItem(activeItem))return;
  const name=activeItem.name;
- if(!confirm(`Delete “${name}”? This removes only this one-time/manual entry.`))return;
+ if(!confirm(`Delete “${name}”?`))return;
  await commitAction(`${name} deleted`,'One-time/manual entry removed',async()=>{
    state.manualItems=(state.manualItems||[]).filter(x=>x.id!==activeItem.id);
  });
@@ -924,7 +929,7 @@ $('addCatchupBtn').addEventListener('click',()=>{
  const rid=activeItem.ruleId||activeItem.overrideRuleId||activeItem.relatedRuleId||null;
  extraRelatedRuleId=rid;
  $('extraForm').reset();
- $('extraDialogTitle').textContent='Add extra / catch-up payment';
+ $('extraDialogTitle').textContent='Add extra';
  $('extraName').value=`${activeItem.name} – Catch-up`;
  $('extraDate').value=activeItem.date||todayISO();
  $('extraCategory').value=activeItem.category||'Other';
@@ -981,8 +986,7 @@ function renderBalanceAllocationInputs(diff){
  }
  const decrease=Math.abs(diff);
  box.classList.remove('hidden');
- box.innerHTML=`<div class="pool-allocation-head"><strong>Allocate this decrease</strong><span>${money(decrease)} bank decrease</span></div>
-   <div class="pool-allocation-help">All active spending pools for this month are listed below. Enter any part of the bank decrease that came from a pool and FlowMap will reduce it automatically. Anything left becomes Misc Daily.</div>
+ box.innerHTML=`<div class="pool-allocation-head"><strong>Spending pools</strong><span>${money(decrease)}</span></div>
    <div class="pool-allocation-list">${pools.map(pool=>`
      <div class="pool-allocation-row">
        <div class="pool-allocation-name"><strong>${escapeHTML(poolShortName(pool))}</strong><span>${escapeHTML(pool.name)} · ${money(pool.amount)} remaining</span></div>
@@ -994,9 +998,9 @@ function renderBalanceAllocationInputs(diff){
 function updateBalanceAllocationSummary(diff){
  const summary=$('poolAllocationSummary');if(!summary)return;
  const plan=balanceAllocationPlan(diff);
- summary.innerHTML=`<span>Allocated to pools</span><strong>${money(plan.total)}</strong>
+ summary.innerHTML=`<span>Allocated</span><strong>${money(plan.total)}</strong>
    <span class="misc-label">Misc Daily</span><strong class="${plan.valid?'':'invalid'}">${money(Math.max(0,plan.misc))}</strong>
-   ${plan.valid?'':`<span class="invalid">Allocation exceeds bank decrease</span><strong class="invalid">${money(Math.abs(plan.misc))} over</strong>`}`;
+   ${plan.valid?'':`<span class="invalid">Allocation exceeds</span><strong class="invalid">${money(Math.abs(plan.misc))} over</strong>`}`;
 }
 function readRoundedBalanceInput(){
  const raw=String($('newBalanceInput').value||'').trim();
@@ -1006,20 +1010,18 @@ function readRoundedBalanceInput(){
  return n;
 }
 function renderBalanceReconcilePreview({rebuildPools=false}={}){
- const newBal=readRoundedBalanceInput();if(newBal===null)return;
+ const newBal=readRoundedBalanceInput();if(newBal===null){
+   $('reconcilePreview').classList.add('hidden');
+   $('poolAllocationBox').classList.add('hidden');return;
+ }
  const {expected,diff}=reconcileDelta(newBal);
  if(rebuildPools)renderBalanceAllocationInputs(diff);
  const plan=balanceAllocationPlan(diff);
  const residualDiff=diff<0?+(diff+plan.total).toFixed(2):diff;
  const large=Math.abs(residualDiff)>=500,matches=plan.valid?reconcileMatches(residualDiff):[],matchText=reconcileMatchText(matches);
  $('reconcilePreview').classList.remove('hidden');
- let disposition='';
- if(diff<0){
-   if(plan.total>0) disposition=plan.misc>0?`After pool allocation, <strong>${money(plan.misc)}</strong> becomes Misc Daily.`:'The full bank decrease is allocated to spending pools.';
-   else disposition=`Creates Misc Daily of <strong>${money(Math.abs(diff))}</strong>.`;
- }else if(diff>0) disposition=`Creates Uncategorized Credit of <strong>${money(diff)}</strong>.`;
- else disposition='No unexplained difference.';
- $('reconcilePreview').innerHTML=`Expected balance: <strong>${money(expected)}</strong><br>Difference: <strong class="${diff<0?'negative':diff>0?'positive':''}">${money(diff)}</strong><br><span class="muted">${disposition}</span>${!plan.valid?'<div class="reconcile-warning">Pool allocations cannot exceed the bank-balance decrease.</div>':matchText?`<div class="reconcile-warning">Possible match for the unallocated difference: <strong>${escapeHTML(matchText)}</strong>. Resolve the matching item${matches[0].length===1?'':'s'} first to avoid counting the same money twice.</div>`:large?'<div class="reconcile-warning">Large unallocated difference — verify received/cleared items before saving.</div>':''}`;
+ const disposition=diff>0?`Uncategorized credit · ${money(diff)}`:diff<0&&!$('poolAllocationSummary')?`Misc Daily · ${money(-diff)}`:'';
+ $('reconcilePreview').innerHTML=`Expected balance: <strong>${money(expected)}</strong><br>Difference: <strong class="${diff<0?'negative':diff>0?'positive':''}">${money(diff)}</strong>${disposition?`<br><span class="muted">${disposition}</span>`:''}${!plan.valid?'<div class="reconcile-warning">Pool allocations cannot exceed the bank-balance decrease.</div>':matchText?`<div class="reconcile-warning">Possible match: <strong>${escapeHTML(matchText)}</strong>. Resolve the matching item${matches[0].length===1?'':'s'} first to avoid counting the same money twice.</div>`:large?'<div class="reconcile-warning">Large difference. Check cleared payments and deposits.</div>':''}`;
  updateBalanceAllocationSummary(diff);
 }
 $('newBalanceInput').addEventListener('input',()=>{
@@ -1106,7 +1108,7 @@ $('balanceForm').addEventListener('submit',async e=>{
 });
 
 $('addExtraBtn').addEventListener('click',()=>{
- extraRelatedRuleId=null;$('extraDialogTitle').textContent='Add one-time extra';$('extraForm').reset();$('extraDate').value=todayISO();$('extraDialog').showModal();focusDialogTitle('extraDialogTitle');
+ extraRelatedRuleId=null;$('extraDialogTitle').textContent='Add extra';$('extraForm').reset();$('extraDate').value=todayISO();$('extraDialog').showModal();focusDialogTitle('extraDialogTitle');
 });
 $('extraForm').addEventListener('submit',async e=>{
  e.preventDefault();
@@ -1124,7 +1126,7 @@ $('addBillBtn').addEventListener('click',()=>openRuleDialog(null));
 function openRuleDialog(id=null){
  editingRuleId=id;$('ruleForm').reset();
  const r=id?state.bills.find(x=>x.id===id):null;
- $('ruleDialogTitle').textContent=r?'Edit recurring bill':'Add recurring item';
+ $('ruleDialogTitle').textContent=r?'Edit bill':'Add bill';
  $('removeRecurringBtn').classList.toggle('hidden',!r);
  if(r){
    $('ruleName').value=r.name;$('ruleAmount').value=r.amount;$('ruleCategory').value=r.category||'Other';
@@ -1174,7 +1176,7 @@ $('ruleForm').addEventListener('submit',async e=>{
 $('removeRecurringBtn').addEventListener('click',async()=>{
  if(!editingRuleId)return;
  const r=state.bills.find(x=>x.id===editingRuleId);if(!r)return;
- if(!confirm(`Remove “${r.name}” from recurring bills? Future generated occurrences will stop. Existing cleared history and any already-materialized unresolved entries will remain in the ledger until resolved.`))return;
+ if(!confirm(`Remove “${r.name}” from recurring bills? Future repeats stop. History and existing entries stay.`))return;
  await commitAction(`${r.name} removed from recurring bills`,'Future recurring occurrences stopped; existing financial history preserved.',async()=>{r.active=false});
  $('ruleDialog').close();$('ruleForm').reset();editingRuleId=null;
 });
@@ -1182,7 +1184,7 @@ $('addIncomeBtn').addEventListener('click',()=>openIncomeDialog(null));
 function openIncomeDialog(id=null){
  editingIncomeId=id;$('incomeForm').reset();
  const r=id?state.incomeRules.find(x=>x.id===id):null;
- $('incomeDialogTitle').textContent=r?'Edit recurring income':'Add income source';
+ $('incomeDialogTitle').textContent=r?'Edit income':'Add income';
  $('removeIncomeBtn').classList.toggle('hidden',!r);
  if(r){$('incomeName').value=r.name;$('incomeAmount').value=r.amount;$('incomeSchedule').value=r.schedule;$('incomeAnchor').value=r.anchor||''}
  $('incomeAnchorField').classList.toggle('hidden',$('incomeSchedule').value!=='biweekly');
@@ -1210,7 +1212,7 @@ $('incomeForm').addEventListener('submit',async e=>{
 $('removeIncomeBtn').addEventListener('click',async()=>{
  if(!editingIncomeId)return;
  const r=state.incomeRules.find(x=>x.id===editingIncomeId);if(!r)return;
- if(!confirm(`Remove “${r.name}” from recurring income? Future generated deposits will stop. Existing received history and any already-materialized unresolved entries will remain in the ledger until resolved.`))return;
+ if(!confirm(`Remove “${r.name}” from recurring income? Future repeats stop. History and existing entries stay.`))return;
  await commitAction(`${r.name} removed from recurring income`,'Future recurring income occurrences stopped; existing financial history preserved.',async()=>{r.active=false});
  $('incomeDialog').close();$('incomeForm').reset();editingIncomeId=null;
 });
@@ -1227,37 +1229,225 @@ async function importSeedFile(f){
 }
 $('seedImport').addEventListener('change',e=>importSeedFile(e.target.files[0]));
 $('startBlankBtn').addEventListener('click',async()=>{
- state=blankState();logActivity('Blank setup created','New local FlowMap data');await idbSet('state',state);renderAll();
+ openMonths.clear();state=blankState();logActivity('Blank setup created','New local FlowMap data');await idbSet('state',state);renderAll();
 });
 
 async function deriveKey(pass,salt){
  const enc=new TextEncoder(), material=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
-function b64(buf){return btoa(String.fromCharCode(...new Uint8Array(buf)))}
 function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
-async function encryptedExport(){
- if(!state)return;
- const pass=prompt('Create a backup passphrase. You will need it to restore this backup.');
- if(!pass)return;
- const exportedAt=nowISO();
- state.backupMeta=state.backupMeta||{};
- state.backupMeta.lastExportAt=exportedAt;
- state.backupMeta.lastExportVersion=APP_VERSION;
- logActivity('Backup exported','Manual backup created');
- await idbSet('state',state);
- renderAll();
- const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await deriveKey(pass,salt);
- const data=new TextEncoder().encode(JSON.stringify(state));
- const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,data);
- const payload={format:'flowmap-encrypted-v1',app:'FlowMap',version:APP_VERSION,salt:b64(salt),iv:b64(iv),data:b64(ct)};
- const blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`FlowMap_Backup_${todayISO()}.bhub`;a.click();
- setTimeout(()=>URL.revokeObjectURL(a.href),1000);
- showToast('Backup created',false);
-}
-$('backupBtn').addEventListener('click',encryptedExport);
-$('exportBackupBtn').addEventListener('click',encryptedExport);
+// Encrypted exports use chunked encoding for large backups.
+(()=>{
+  'use strict';
+
+  let pendingBackup=null;
+
+  function safeB64(buf){
+    const bytes=buf instanceof Uint8Array?buf:new Uint8Array(buf);
+    const CHUNK=0x8000;
+    let binary='';
+    for(let i=0;i<bytes.length;i+=CHUNK){
+      binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+CHUNK,bytes.length)));
+    }
+    return btoa(binary);
+  }
+
+  function ensureDialog(){
+    let dialog=document.getElementById('backupReadyDialog');
+    if(dialog)return dialog;
+
+    dialog=document.createElement('dialog');
+    dialog.id='backupReadyDialog';
+    dialog.innerHTML=`
+      <div class="dialog-shell">
+        <h3 id="backupReadyTitle" tabindex="-1">Encrypted backup</h3>
+        <p id="backupReadyText" class="muted"></p>
+        <div id="backupReadyStatus" class="notice hidden"></div>
+        <div class="dialog-actions">
+          <button id="backupReadyCancel" type="button" class="secondary">Cancel</button>
+          <button id="backupReadySave" type="button">Save backup</button>
+        </div>
+        <a id="backupReadyFallback" class="filebtn secondary full-btn hidden" style="margin-top:10px;text-align:center" href="#">Download backup</a>
+      </div>`;
+    document.body.appendChild(dialog);
+
+    document.getElementById('backupReadyCancel').addEventListener('click',()=>{
+      cleanupPendingBackup();
+      dialog.close();
+    });
+
+    document.getElementById('backupReadySave').addEventListener('click',savePendingBackup);
+
+    document.getElementById('backupReadyFallback').addEventListener('click',()=>{
+      const status=document.getElementById('backupReadyStatus');
+      status.textContent='Download started. Check Files to confirm. Backup time stays unchanged.';
+      status.classList.remove('hidden');
+    });
+
+    dialog.addEventListener('cancel',event=>{
+      event.preventDefault();
+      cleanupPendingBackup();
+      dialog.close();
+    });
+
+    return dialog;
+  }
+
+  function setStatus(message,isError=false){
+    const box=document.getElementById('backupReadyStatus');
+    if(!box)return;
+    box.textContent=message;
+    box.classList.remove('hidden');
+    box.style.borderColor=isError?'rgba(239,68,68,.55)':'';
+  }
+
+  function cleanupPendingBackup(){
+    if(pendingBackup?.objectUrl){
+      try{URL.revokeObjectURL(pendingBackup.objectUrl)}catch(_){ }
+    }
+    pendingBackup=null;
+  }
+
+  function withBackupMetadata(source,exportedAt,activityEntry){
+    const snapshot=structuredClone(source);
+    snapshot.backupMeta=snapshot.backupMeta||{};
+    snapshot.backupMeta.lastExportAt=exportedAt;
+    snapshot.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'0.9.0';
+    snapshot.activity=Array.isArray(snapshot.activity)?snapshot.activity:[];
+    snapshot.activity.unshift(structuredClone(activityEntry));
+    snapshot.activity=snapshot.activity.slice(0,60);
+    return snapshot;
+  }
+
+  async function buildEncryptedBackup(){
+    if(!state)return null;
+
+    const pass=prompt('New passphrase (required to restore)');
+    if(!pass)return null;
+
+    const exportedAt=nowISO();
+    const activityEntry={id:uid(),at:exportedAt,action:'Backup exported',detail:'Manual backup created'};
+    const snapshot=withBackupMetadata(state,exportedAt,activityEntry);
+
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await deriveKey(pass,salt);
+    const data=new TextEncoder().encode(JSON.stringify(snapshot));
+    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,data);
+
+    const payload={
+      format:'flowmap-encrypted-v1',
+      app:'FlowMap',
+      version:typeof APP_VERSION==='string'?APP_VERSION:'0.9.0',
+      salt:safeB64(salt),
+      iv:safeB64(iv),
+      data:safeB64(ct)
+    };
+
+    const fileName=`FlowMap_Backup_${todayISO()}.bhub.json`;
+    const file=new File([JSON.stringify(payload)],fileName,{type:'application/json'});
+    const objectUrl=URL.createObjectURL(file);
+
+    return {file,fileName,objectUrl,exportedAt,activityEntry};
+  }
+
+  async function recordSuccessfulExport(backup){
+    if(!backup||!state)return;
+    state.backupMeta=state.backupMeta||{};
+    state.backupMeta.lastExportAt=backup.exportedAt;
+    state.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'0.9.0';
+    state.activity=Array.isArray(state.activity)?state.activity:[];
+    if(!state.activity.some(x=>x?.id===backup.activityEntry.id)){
+      state.activity.unshift(structuredClone(backup.activityEntry));
+      state.activity=state.activity.slice(0,60);
+    }
+    await idbSet('state',state);
+    renderAll();
+    showToast('Backup exported',false);
+  }
+
+  async function savePendingBackup(){
+    if(!pendingBackup)return;
+    const saveBtn=document.getElementById('backupReadySave');
+    const fallback=document.getElementById('backupReadyFallback');
+    const dialog=document.getElementById('backupReadyDialog');
+
+    saveBtn.disabled=true;
+    const originalText=saveBtn.textContent;
+    saveBtn.textContent='Opening…';
+
+    try{
+      const shareData={title:'FlowMap Backup',files:[pendingBackup.file]};
+      const canFileShare=typeof navigator.share==='function' &&
+        (typeof navigator.canShare!=='function' || navigator.canShare(shareData));
+
+      if(!canFileShare){
+        fallback.href=pendingBackup.objectUrl;
+        fallback.download=pendingBackup.fileName;
+        fallback.classList.remove('hidden');
+        setStatus('Use Download backup on this device.',true);
+        return;
+      }
+
+      await navigator.share(shareData);
+      const completed=pendingBackup;
+      await recordSuccessfulExport(completed);
+      cleanupPendingBackup();
+      dialog.close();
+    }catch(err){
+      if(err?.name==='AbortError'){
+        setStatus('Save canceled. Try again.');
+      }else{
+        fallback.href=pendingBackup.objectUrl;
+        fallback.download=pendingBackup.fileName;
+        fallback.classList.remove('hidden');
+        setStatus(`iOS could not open the native Save sheet (${err?.name||'Error'}: ${err?.message||'unknown error'}). Use Download backup below instead.`,true);
+      }
+    }finally{
+      saveBtn.disabled=false;
+      saveBtn.textContent=originalText;
+    }
+  }
+
+  async function exportBackup(){
+    try{
+      cleanupPendingBackup();
+      const dialog=ensureDialog();
+      document.getElementById('backupReadyStatus').classList.add('hidden');
+      document.getElementById('backupReadyFallback').classList.add('hidden');
+
+      const saveBtn=document.getElementById('backupReadySave');
+      saveBtn.disabled=true;
+      saveBtn.textContent='Encrypting…';
+
+      const built=await buildEncryptedBackup();
+      if(!built){
+        saveBtn.disabled=false;
+        saveBtn.textContent='Save backup';
+        return;
+      }
+
+      pendingBackup=built;
+      const fallback=document.getElementById('backupReadyFallback');
+      fallback.href=built.objectUrl;
+      fallback.download=built.fileName;
+      document.getElementById('backupReadyText').textContent=`${built.fileName}`;
+      saveBtn.disabled=false;
+      saveBtn.textContent='Save backup';
+      dialog.showModal();
+      document.getElementById('backupReadyTitle')?.focus();
+    }catch(err){
+      console.error('FlowMap backup hotfix failed',err);
+      alert(`FlowMap could not prepare the encrypted backup (${err?.name||'Error'}: ${err?.message||'unknown error'}). Your financial data was not changed.`);
+      cleanupPendingBackup();
+    }
+  }
+
+  for(const id of ['backupBtn','exportBackupBtn','backupBeforeResetBtn']){
+    $(id).addEventListener('click',exportBackup);
+  }
+})();
 
 async function readEncryptedBackup(f){
  const payload=JSON.parse(await f.text());if(!['flowmap-encrypted-v1','billhub-encrypted-v1'].includes(payload.format))throw new Error('Unsupported backup');
@@ -1272,15 +1462,16 @@ async function readEncryptedBackup(f){
 }
 function showRestorePreview(restored,fileName,fileModifiedAt=null){
  pendingRestore={state:restored,fileName};
+ $('restorePreviewTitle').textContent=state?'Replace local data with backup?':'Restore backup?';
  const created=restored.backupMeta?.lastExportAt||(fileModifiedAt?new Date(fileModifiedAt).toISOString():null)||restored.createdAt||null;
  $('restorePreviewBody').innerHTML=`
-   <div class="restore-label">Backup file</div><div class="restore-value">${fileName}</div>
-   <div class="restore-label">Backup created</div><div class="restore-value">${created?new Date(created).toLocaleString():'Unknown'}</div>
-   <div class="restore-label">Backup app version</div><div class="restore-value">v${restored.__restoreSourceVersion||restored.version||'Unknown'}</div>
-   <div class="restore-label">Balance checkpoint</div><div class="restore-value">${money(restored.balance?.amount||0)}</div>
+   <div class="restore-label">File</div><div class="restore-value">${escapeHTML(fileName)}</div>
+   <div class="restore-label">Created</div><div class="restore-value">${created?stamp(created):'Unknown'}</div>
+   <div class="restore-label">Version</div><div class="restore-value">v${restored.__restoreSourceVersion||restored.version||'Unknown'}</div>
+   <div class="restore-label">Balance</div><div class="restore-value">${money(restored.balance?.amount||0)}</div>
    <div class="restore-label">Recurring bills</div><div class="restore-value">${(restored.bills||[]).filter(x=>x.active!==false).length}</div>
    <div class="restore-label">Income sources</div><div class="restore-value">${(restored.incomeRules||[]).filter(x=>x.active!==false).length}</div>
-   <div class="restore-label">Cash safety floor</div><div class="restore-value">${money(restored.preferences?.minimumBalance??500)}</div>`;
+   <div class="restore-label">Minimum balance</div><div class="restore-value">${money(restored.preferences?.minimumBalance??500)}</div>`;
  $('restorePreviewDialog').showModal();focusDialogTitle('restorePreviewTitle');
 }
 async function handleRestoreFile(f,input){
@@ -1296,7 +1487,7 @@ $('confirmRestoreBtn').addEventListener('click',async()=>{
  if(!pendingRestore)return;
  const fileName=pendingRestore.fileName;
  if(state)prepareUndo('Restore backup',{preserveAudit:false});
- state=structuredClone(pendingRestore.state);
+ openMonths.clear();state=structuredClone(pendingRestore.state);
  delete state.__restoreSourceVersion;
  state.activity=state.activity||[];
  logActivity('Backup restored',fileName);
@@ -1308,7 +1499,6 @@ $('resetBtn').addEventListener('click',()=>{
  $('resetConfirmInput').value='';$('confirmResetBtn').disabled=true;$('resetDialog').showModal();focusDialogTitle('resetDialogTitle');
 });
 $('cancelResetBtn').addEventListener('click',()=>{$('resetDialog').close()});
-$('backupBeforeResetBtn').addEventListener('click',encryptedExport);
 $('resetConfirmInput').addEventListener('input',()=>{$('confirmResetBtn').disabled=$('resetConfirmInput').value.trim().toUpperCase()!=='DELETE'});
 $('confirmResetBtn').addEventListener('click',async()=>{
  if($('resetConfirmInput').value.trim().toUpperCase()!=='DELETE')return;
@@ -1345,8 +1535,8 @@ async function forceRefreshApp(trigger=null){
  btn.disabled=true;btn.textContent='Refreshing…';
  try{
    await armUpdateGuard(updateInfo.status==='available'?'app update':'force refresh');
-   if('caches' in window){for(const k of await caches.keys())await caches.delete(k)}
-   if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())try{await r.update()}catch(_){ }}
+   if('caches' in window){for(const k of await caches.keys())if(k.startsWith('flowmap-shell-'))await caches.delete(k)}
+   if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())if(r.scope===new URL('./',location.href).href)try{await r.update()}catch(_){ }}
    window.location.reload();
  }catch(err){
    btn.disabled=false;btn.textContent=original;
