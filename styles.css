@@ -1248,3 +1248,15 @@ button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239
 }
 #updateBalanceBtn{white-space:nowrap;font-size:14px;padding:10px;max-width:none}
 @media(max-width:350px){#updateBalanceBtn{font-size:12px;padding:8px}}
+
+.drill{cursor:pointer}
+.drill .label::after{content:' ›';font-size:14px;color:var(--text)}
+.drill:focus-visible,.low-target{outline:2px solid var(--accent);outline-offset:-2px}
+.month-low{font-size:12px;margin-top:7px;color:var(--muted);font-variant-numeric:tabular-nums}
+.month-low.negative{color:#ff8f8f}
+#balanceUpdated.stale,#backupBtn.due{color:var(--warn)}
+#backupBtn.due::before{content:'● ';font-size:10px}
+.pay-dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pay-dates label{min-width:0}
+#payHint{grid-column:1/-1}
+#payHint:empty{display:none}

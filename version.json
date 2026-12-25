@@ -1,6 +1,6 @@
 {
-  "version": "0.9.0",
+  "version": "1.0.0",
   "released": "2026-12-24",
-  "engineVersion": "1.0.4",
-  "engineFile": "finance-engine-1.0.4.js"
+  "engineVersion": "1.0.5",
+  "engineFile": "finance-engine-1.0.5.js"
 }

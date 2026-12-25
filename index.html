@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="64x64" href="icons/flowmap-64.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=0.9.0" />
+  <link rel="stylesheet" href="styles.css?v=1.0.0" />
 </head>
 <body>
   <header class="topbar">
@@ -47,7 +47,7 @@
           <button id="updateBalanceBtn">Update balance</button>
         </article>
 
-        <article class="card">
+        <article class="card drill" id="pendingCard" role="button" tabindex="0">
           <div class="label">PENDING</div>
           <div id="pendingOutflows" class="metric">$0.00</div>
         </article>
@@ -58,7 +58,7 @@
           <div id="nextIncomeDate" class="muted small">—</div>
         </article>
 
-        <article class="card">
+        <article class="card drill" id="lowCard" role="button" tabindex="0">
           <div class="label">LOWEST BALANCE</div>
           <div id="lowestBalance" class="metric">$0.00</div>
           <div id="lowestBalanceDate" class="muted small">—</div>
@@ -177,9 +177,9 @@
         <div class="update-summary">
           <div>
             <div class="muted small">FlowMap</div>
-            <strong id="appVersion">v0.9.0</strong>
+            <strong id="appVersion">v1.0.0</strong>
             <div class="muted small" style="margin-top:6px">Finance engine</div>
-            <strong id="engineVersion">v1.0.4 · Verifying…</strong>
+            <strong id="engineVersion">v1.0.5 · Verifying…</strong>
           </div>
           <div class="update-status-wrap">
             <span id="updateStatus" class="update-pill">Checking…</span>
@@ -267,7 +267,7 @@
       <div id="reconcilePreview" class="notice hidden"></div>
       <div id="poolAllocationBox" class="pool-allocation-box hidden"></div>
       <div class="dialog-actions">
-        <button value="cancel" class="secondary">Cancel</button>
+        <button type="button" value="cancel" class="secondary">Cancel</button>
         <button id="saveBalanceBtn" value="default">Reconcile</button>
       </div>
     </form>
@@ -288,8 +288,8 @@
         </select>
       </label>
       <div class="dialog-actions">
-        <button value="cancel" class="secondary">Cancel</button>
-        <button value="default">Add</button>
+        <button type="button" value="cancel" class="secondary">Cancel</button>
+        <button type="submit" value="default">Add</button>
       </div>
     </form>
   </dialog>
@@ -319,8 +319,8 @@
       <label>Payment website (optional) <input id="rulePaymentUrl" type="text" inputmode="url" autocapitalize="none" autocomplete="url" placeholder="https://example.com" /></label>
       <div class="dialog-actions">
         <button id="removeRecurringBtn" type="button" class="danger hidden">Remove bill</button>
-        <button value="cancel" class="secondary">Cancel</button>
-        <button value="default">Save</button>
+        <button type="button" value="cancel" class="secondary">Cancel</button>
+        <button type="submit" value="default">Save</button>
       </div>
     </form>
   </dialog>
@@ -332,16 +332,21 @@
       <label>Amount <input id="incomeAmount" type="number" step="0.01" required /></label>
       <label>Schedule
         <select id="incomeSchedule">
-          <option value="twice_monthly">10th & 25th</option>
+          <option value="twice_monthly">Twice monthly</option>
           <option value="biweekly">Every 2 weeks</option>
           <option value="second_monday">Second Monday</option>
         </select>
       </label>
+      <div id="payDates" class="pay-dates">
+        <label>First day<input id="firstPay" type="number" inputmode="numeric" min="1" max="27" required /></label>
+        <label>Second day<input id="secondPay" type="number" inputmode="numeric" min="2" max="31" required /></label>
+        <div id="payHint" class="small muted"></div>
+      </div>
       <label id="incomeAnchorField" class="hidden">Anchor date <input id="incomeAnchor" type="date" /></label>
       <div class="dialog-actions">
         <button id="removeIncomeBtn" type="button" class="danger hidden">Remove income</button>
-        <button value="cancel" class="secondary">Cancel</button>
-        <button value="default">Save</button>
+        <button type="button" value="cancel" class="secondary">Cancel</button>
+        <button type="submit" value="default">Save</button>
       </div>
     </form>
   </dialog>
@@ -374,7 +379,7 @@
     </div>
   </dialog>
 
-  <script id="financeEngineScript" src="finance-engine-1.0.4.js" integrity="sha256-dcCgiea0oWSZJ/JiT9rk5TrBigbvIlWNGK6csbFdZFY="></script>
-  <script src="app.js?v=0.9.0"></script>
+  <script id="financeEngineScript" src="finance-engine-1.0.5.js" integrity="sha256-x3tCNNXBEUQxfqHELlUgRfIIXJGH+azRPClFVZ2kNR0="></script>
+  <script src="app.js?v=1.0.0"></script>
 </body>
 </html>

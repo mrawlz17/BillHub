@@ -1,7 +1,7 @@
-const APP_VERSION='0.9.0';
+const APP_VERSION='1.0.0';
 const DATA_SCHEMA_VERSION=1;
-const REQUIRED_FINANCE_ENGINE_VERSION='1.0.4';
-const FINANCE_ENGINE_FILE='finance-engine-1.0.4.js';
+const REQUIRED_FINANCE_ENGINE_VERSION='1.0.5';
+const FINANCE_ENGINE_FILE='finance-engine-1.0.5.js';
 const Finance=window.FlowMapFinance;
 const FORECAST_MONTHS=6;
 let financeRuntimeStatus={ok:false,testsPassed:0,detail:'Not checked'};
@@ -9,7 +9,7 @@ let financeRuntimeStatus={ok:false,testsPassed:0,detail:'Not checked'};
 const DB_NAME='billhub-db', DB_VERSION=1;
 let db, state=null, lastProjection=[];
 let activeItem=null, editingRuleId=null, editingIncomeId=null, extraRelatedRuleId=null;
-let activeMonthKey=null, pendingRestore=null, undoStack=[], toastTimer=null;
+let pendingRestore=null, undoStack=[], toastTimer=null;
 const openMonths=new Set();
 window.addEventListener('pageshow',event=>{
  if(event.persisted && state){openMonths.clear();renderDashboard()}
@@ -123,8 +123,10 @@ function runFinanceEngineContractTests(){
       categories:[],balanceHistory:[],reconciledEventIds:[],goals:[],preferences:{}
     };
     if(!Finance.availableSpendingPools(poolState).some(x=>x.id==='apple-legacy'&&x.kind==='pool'))failures.push('spending-pool classification contract failed');
+    const sample=Finance.genIncomeOccurrences({incomeRules:[{id:'pay',schedule:'twice_monthly',payDays:[5,31],amount:1}]},new Date(2027,1,1),new Date(2027,2,1));
+    if(sample.map(x=>x.date).join()!=='2027-02-05,2027-02-28')failures.push('pay dates contract failed');
   }catch(err){failures.push(err.message||String(err))}
-  return failures.length?{ok:false,testsPassed:0,detail:failures.join('; ')}:{ok:true,testsPassed:4,detail:'Finance engine verified'};
+  return failures.length?{ok:false,testsPassed:0,detail:failures.join('; ')}:{ok:true,testsPassed:5,detail:'Finance engine verified'};
 }
 
 function runReadOnlyStateChecks(s){
@@ -285,15 +287,46 @@ function showToast(text,allowUndo=false){
   $('toast').classList.remove('hidden');
   toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),5000);
 }
+document.querySelectorAll('form button[value="cancel"]').forEach(button=>{
+ button.addEventListener('click',()=>button.closest('dialog').close('cancel'));
+});
+let busy=false;
+function onWrite(id,eventName,handler){
+ const control=$(id);
+ control.addEventListener(eventName,async event=>{
+   event.preventDefault();
+   const dialog=control.closest('dialog');
+   if(busy||control.disabled||(dialog&&!dialog.open))return;
+   busy=true;
+   const buttons=eventName==='submit'?[...control.querySelectorAll('button:not(:disabled)')]:[control];
+   buttons.forEach(b=>b.disabled=true);
+   const blockClose=e=>e.preventDefault();
+   dialog?.addEventListener('cancel',blockClose);
+   try{await handler(event)}
+   catch(error){
+     console.error(error);
+     alert('Action interrupted. Check History before retrying.');
+   }finally{
+     dialog?.removeEventListener('cancel',blockClose);
+     buttons.forEach(b=>b.disabled=false);
+     busy=false;
+     if(state)$('undoLastActionBtn').disabled=!currentUndo();
+   }
+ });
+}
 async function commitAction(label,detail,mutator,{toast=true}={}){
-  prepareUndo(label);
-  await mutator();
-  logActivity(label,detail);
-  await idbSet('state',state);
+  const before=structuredClone(state),history=undoStack.slice();
+  try{
+    prepareUndo(label);
+    await mutator();
+    logActivity(label,detail);
+    await idbSet('state',state);
+  }catch(err){state=before;undoStack=history;throw err}
   renderAll();
   if(toast)showToast(label,true);
 }
 async function undoLastAction(){
+  const previous=state;
   const entry=undoStack.pop();
   if(!entry)return;
   const currentActivity=structuredClone(state.activity||[]);
@@ -304,7 +337,7 @@ async function undoLastAction(){
     state.backupMeta=currentBackupMeta;
   }
   logActivity('Undo',`Reverted: ${entry.label}`);
-  await idbSet('state',state);
+  try{await idbSet('state',state)}catch(err){state=previous;undoStack.push(entry);throw err}
   renderAll();
   showToast(`Undid: ${entry.label}`,undoStack.length>0);
 }
@@ -321,7 +354,7 @@ function scheduleText(r){
   if(r.schedule==='monthly_day')return `${r.day}${ordinal(r.day)}`;
   if(r.schedule==='biweekly')return r.anchor?`every 2 weeks from ${shortDate(r.anchor)}`:'every 2 weeks';
   if(r.schedule==='second_monday')return '2nd Monday';
-  if(r.schedule==='twice_monthly')return '10th & 25th';
+  if(r.schedule==='twice_monthly')return Finance.payDays(r).map(d=>d+ordinal(d)).join(' & ');
   return String(r.schedule||'').replaceAll('_',' ');
 }
 function changedParts(before,next,type='expense'){
@@ -448,7 +481,7 @@ function cashItemHTML(x,{showAfter=true}={}){
  return `<div class="month-cash-item ${x.type==='income'?'income':''} ${x.status==='pending'?'pending':''}" data-id="${x.id}">
    <div class="cash-date">${new Date(x.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})}</div>
    <div class="cash-main">
-     <strong>${x.name}</strong>${statusBadge(x)}${entryTags(x)}
+     <strong>${escapeHTML(x.name)}</strong>${statusBadge(x)}${entryTags(x)}
      <div class="muted small">${x.category||''}${x.dueDay?` · due ${x.dueDay}${ordinal(x.dueDay)}`:''}</div>
    </div>
    <div class="cash-money">
@@ -466,9 +499,25 @@ function monthMathHTML(m){
 }
 
 function escapeHTML(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
+function updateReminders(){
+ if(!state)return;
+ const age=daysSince(state.balance.updatedAt);
+ const due=!state.backupMeta?.lastExportAt||daysSince(state.backupMeta.lastExportAt)>=14;
+ $('backupBtn').classList.toggle('due',due);
+ $('backupBtn').setAttribute('aria-label',due?'Back up · recommended':'Back up');
+ $('balanceUpdated').classList.toggle('stale',age!==null&&age>=3);
+ $('balanceUpdated').textContent=age===null?'Not updated':age>=3?`Updated ${age} days ago`:`Updated ${stamp(state.balance.updatedAt)}`;
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateReminders()});
+setInterval(()=>{if(!document.hidden)updateReminders()},60000);
+function monthlyLow(m){
+ let amount=m.opening,entry=null;
+ for(const x of m.items)if(x.projectedAfter<amount){entry=x;amount=x.projectedAfter}
+ return {amount,entry};
+}
 function renderDashboard(){
  $('currentBalance').textContent=money(state.balance.amount);
- $('balanceUpdated').textContent=state.balance.updatedAt?`Updated ${stamp(state.balance.updatedAt)}`:'Not updated';
+ updateReminders();
  const p=projection(FORECAST_MONTHS);
  const buckets=monthBuckets(FORECAST_MONTHS);
  lastProjection=p.rows;
@@ -487,6 +536,9 @@ function renderDashboard(){
 
  $('monthCards').innerHTML=buckets.map((m,index)=>{
    const current=index===0;
+   const low=monthlyLow(m);
+   const lowDate=low.entry?shortDate(low.entry.forecastDate||low.entry.date):'Opening';
+   const lowClass=low.amount<floor?'negative':low.amount===floor?'below-floor':'';
    const open=openMonths.has(m.key);
    const titleBadge=current?'<span class="current-pill">Current</span>':(m.threePaySources.length?`<span class="payday-badge">3× ${m.threePaySources.join(', ')}</span>`:'');
    const toggleAttrs=`data-toggle-month="${m.key}" role="button" tabindex="0" aria-expanded="${open}"`;
@@ -503,6 +555,7 @@ function renderDashboard(){
          <div><span>End</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>
        </div>
        <span class="forecast-caret" aria-hidden="true">${open?'−':'+'}</span>
+       <div class="month-low ${lowClass}">Low ${money(low.amount)} · ${lowDate}${low.amount<floor?' · Below minimum':''}</div>
      </div>
      <div class="forecast-body ${open?'':'hidden'}">
        <div class="month-cash-list">${m.items.length?m.items.map(x=>cashItemHTML(x)).join(''):'<div class="empty-month">No remaining entries</div>'}</div>
@@ -668,7 +721,7 @@ function renderPlan(){
  const activeIncome=(state.incomeRules||[]).filter(r=>r.active!==false);
  $('incomeList').innerHTML=activeIncome.length?activeIncome.map(r=>`
   <div class="list-row" data-income-id="${r.id}">
-   <div>${r.schedule==='twice_monthly'?'10 / 25':r.schedule==='biweekly'?'2 weeks':'2nd Mon'}</div>
+   <div>${r.schedule==='twice_monthly'?Finance.payDays(r).join(' / '):r.schedule==='biweekly'?'2 weeks':'2nd Mon'}</div>
    <div><strong>${escapeHTML(r.name)}</strong></div>
    <div class="amt">${money(r.amount)}</div>
   </div>`).join(''):'<p class="muted">No income</p>';
@@ -759,7 +812,7 @@ $('auditMonthSelect').addEventListener('change',()=>{
 });
 
 
-$('saveMinimumBalanceBtn').addEventListener('click',async()=>{
+onWrite('saveMinimumBalanceBtn','click',async()=>{
  const value=+$('minimumBalanceInput').value;
  if(!Number.isFinite(value)||value<0){alert('Enter a minimum balance of $0 or more.');return}
  await commitAction('Minimum balance updated',money(value),async()=>{
@@ -767,18 +820,35 @@ $('saveMinimumBalanceBtn').addEventListener('click',async()=>{
  });
 });
 
-function openMonthDetail(key){
- const m=monthBuckets(FORECAST_MONTHS).find(x=>x.key===key);if(!m)return;
- activeMonthKey=key;
- $('monthDetailTitle').textContent=m.longLabel;
- $('monthDetailSub').innerHTML=`${m.net>=0?'+':''}${money(m.net)} net ${m.threePaySources.length?` · <span class="positive">3-paycheck month · ${m.threePaySources.join(', ')}</span>`:''}`;
- $('monthDetailMath').innerHTML=monthMathHTML(m);
- $('monthDetailItems').innerHTML=m.items.length?m.items.map(x=>cashItemHTML(x)).join(''):'<div class="empty-month">No projected activity.</div>';
- $('monthDetailItems').querySelectorAll('.month-cash-item').forEach(el=>el.addEventListener('click',()=>{
-   $('monthDetailDialog').close();openItemDialog(el.dataset.id);
- }));
- $('monthDetailDialog').showModal();focusDialogTitle('monthDetailTitle');
+function cardAction(id,action){
+ const el=$(id);
+ el.addEventListener('click',action);
+ el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();action()}});
 }
+cardAction('pendingCard',()=>{
+ const rows=state.manualItems.filter(x=>x.type!=='income'&&x.status==='pending').sort((a,b)=>a.date.localeCompare(b.date));
+ $('monthDetailTitle').textContent='Pending · '+money(Finance.pendingTotal(state));
+ $('monthDetailSub').textContent=rows.length===1?'1 payment':rows.length+' payments';
+ $('monthDetailMath').classList.add('hidden');
+ $('monthDetailItems').innerHTML=rows.length?rows.map(x=>cashItemHTML(x,{showAfter:false})).join(''):'<p>No pending payments</p>';
+ $('monthDetailItems').querySelectorAll('.month-cash-item').forEach(el=>{
+   el.tabIndex=0;el.setAttribute('role','button');
+   el.onclick=()=>{$('monthDetailDialog').close();openItemDialog(el.dataset.id)};
+   el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}};
+ });
+ $('monthDetailDialog').showModal();focusDialogTitle('monthDetailTitle');
+});
+cardAction('lowCard',()=>{
+ const p=projection(),months=monthBuckets();
+ const m=months.find(x=>x.key===Finance.monthKey(p.lowDate))||months[0];
+ const header=document.querySelector(`[data-toggle-month="${m.key}"]`);
+ if(!openMonths.has(m.key))header.click();
+ const low=monthlyLow(m);
+ const target=[...header.nextElementSibling.querySelectorAll('.month-cash-item')].find(el=>el.dataset.id===low.entry?.id)||header;
+ target.tabIndex=target===header?0:-1;
+ target.focus({preventScroll:true});target.scrollIntoView({block:'center'});
+ target.classList.add('low-target');setTimeout(()=>target.classList.remove('low-target'),2500);
+});
 $('closeMonthDetailBtn').addEventListener('click',()=>{$('monthDetailDialog').close();activeMonthKey=null});
 
 function itemMonth(x){return (x.overrideMonth||x.date||'').slice(0,7)}
@@ -872,7 +942,7 @@ function openItemDialog(id){
  $('itemDialog').showModal();focusDialogTitle('itemDialogTitle');
 }
 $('closeItemBtn').addEventListener('click',()=>{$('itemDialog').close();activeItem=null});
-$('itemForm').addEventListener('submit',async e=>{
+onWrite('itemForm','submit',async e=>{
  e.preventDefault();if(!activeItem)return;
  const before={...activeItem};
  const next={...before,
@@ -896,7 +966,7 @@ $('itemForm').addEventListener('submit',async e=>{
  });
  $('itemDialog').close();activeItem=null;
 });
-$('skipMonthBtn').addEventListener('click',async()=>{
+onWrite('skipMonthBtn','click',async()=>{
  if(!activeItem)return;
  const rule=recurringRuleForItem(activeItem);if(!rule)return;
  if(!confirm(`Skip ${activeItem.name} this time only?`))return;
@@ -908,7 +978,7 @@ $('skipMonthBtn').addEventListener('click',async()=>{
  });
  $('itemDialog').close();activeItem=null;
 });
-$('deleteItemBtn').addEventListener('click',async()=>{
+onWrite('deleteItemBtn','click',async()=>{
  if(!activeItem||!canDeleteItem(activeItem))return;
  const name=activeItem.name;
  if(!confirm(`Delete “${name}”?`))return;
@@ -1040,7 +1110,7 @@ $('poolAllocationBox').addEventListener('input',e=>{
  balanceAllocationDraft[input.dataset.poolId]=Number.isFinite(n)?Math.max(0,n):0;
  renderBalanceReconcilePreview();
 });
-$('balanceForm').addEventListener('submit',async e=>{
+onWrite('balanceForm','submit',async e=>{
  e.preventDefault();
  const newBal=readRoundedBalanceInput();if(newBal===null)return;
  if(!Number.isInteger(newBal)||Math.abs(newBal%10)>0.0001){alert('Enter the bank balance rounded to the nearest $10 (for example, 1430).');return}
@@ -1110,7 +1180,7 @@ $('balanceForm').addEventListener('submit',async e=>{
 $('addExtraBtn').addEventListener('click',()=>{
  extraRelatedRuleId=null;$('extraDialogTitle').textContent='Add extra';$('extraForm').reset();$('extraDate').value=todayISO();$('extraDialog').showModal();focusDialogTitle('extraDialogTitle');
 });
-$('extraForm').addEventListener('submit',async e=>{
+onWrite('extraForm','submit',async e=>{
  e.preventDefault();
  const status=$('extraStatus').value;
  const name=$('extraName').value.trim();
@@ -1151,7 +1221,7 @@ function normalizePaymentUrl(raw){
    return url.href;
  }catch{return null}
 }
-$('ruleForm').addEventListener('submit',async e=>{
+onWrite('ruleForm','submit',async e=>{
  e.preventDefault();
  const paymentUrl=normalizePaymentUrl($('rulePaymentUrl').value);
  if(paymentUrl===null){alert('Enter a secure HTTPS website, or leave Payment Website blank.');return}
@@ -1173,7 +1243,7 @@ $('ruleForm').addEventListener('submit',async e=>{
  });
  $('ruleDialog').close();e.target.reset();editingRuleId=null;
 });
-$('removeRecurringBtn').addEventListener('click',async()=>{
+onWrite('removeRecurringBtn','click',async()=>{
  if(!editingRuleId)return;
  const r=state.bills.find(x=>x.id===editingRuleId);if(!r)return;
  if(!confirm(`Remove “${r.name}” from recurring bills? Future repeats stop. History and existing entries stay.`))return;
@@ -1187,20 +1257,45 @@ function openIncomeDialog(id=null){
  $('incomeDialogTitle').textContent=r?'Edit income':'Add income';
  $('removeIncomeBtn').classList.toggle('hidden',!r);
  if(r){$('incomeName').value=r.name;$('incomeAmount').value=r.amount;$('incomeSchedule').value=r.schedule;$('incomeAnchor').value=r.anchor||''}
- $('incomeAnchorField').classList.toggle('hidden',$('incomeSchedule').value!=='biweekly');
+ const days=Finance.payDays(r||{});
+ $('firstPay').value=days[0];$('secondPay').value=days[1];
+ toggleIncomeFields();
  $('incomeDialog').showModal();focusDialogTitle('incomeDialogTitle');
 }
-$('incomeSchedule').addEventListener('change',()=>{$('incomeAnchorField').classList.toggle('hidden',$('incomeSchedule').value!=='biweekly')});
-$('incomeForm').addEventListener('submit',async e=>{
+function toggleIncomeFields(){
+ const twice=$('incomeSchedule').value==='twice_monthly',bi=$('incomeSchedule').value==='biweekly';
+ $('incomeAnchorField').classList.toggle('hidden',!bi);
+ $('incomeAnchor').disabled=!bi;$('incomeAnchor').required=bi;
+ $('payDates').classList.toggle('hidden',!twice);
+ $('firstPay').disabled=$('secondPay').disabled=!twice;
+ const old=state.incomeRules.find(r=>r.id===editingIncomeId);
+ $('payHint').textContent=old?.schedule==='twice_monthly'?'Date changes start next month.':'';
+}
+$('incomeSchedule').addEventListener('change',toggleIncomeFields);
+onWrite('incomeForm','submit',async e=>{
  e.preventDefault();
  const existing=editingIncomeId?state.incomeRules.find(x=>x.id===editingIncomeId):null;
  const values={name:$('incomeName').value.trim(),amount:+$('incomeAmount').value,schedule:$('incomeSchedule').value,anchor:$('incomeAnchor').value||null,active:existing?existing.active!==false:true};
+ if(values.schedule==='twice_monthly'){
+   const days=[+$('firstPay').value,+$('secondPay').value];
+   if(days[0]>=days[1]){alert('Choose a second day after the first.');return}
+   if(existing?.schedule==='twice_monthly'){
+     if(days.join()!==Finance.payDays(existing).join()){
+       const now=new Date(), from=Finance.monthKey(new Date(now.getFullYear(),now.getMonth()+1,1));
+       const conflict=state.manualItems.find(x=>x.overrideRuleId===existing.id&&
+         (x.overrideOccurrenceDate||x.originalOccurrenceDate||x.date||'').slice(0,7)>=from);
+       if(conflict){alert('Review the future override for '+dstr(conflict.date)+' before changing pay dates.');return}
+       values.previousPayDays=Finance.payDays(existing,Finance.monthKey(now));
+       values.payDaysFrom=from;values.payDays=days;
+     }
+   }else{values.payDays=days;values.payDaysFrom=null;values.previousPayDays=null}
+ }
  let label,detail;
  if(existing){
    const parts=[];
    if(existing.name!==values.name)parts.push(`Name “${existing.name}” → “${values.name}”`);
    if(Finance.cents(existing.amount)!==Finance.cents(values.amount))parts.push(`${money(existing.amount)} → ${money(values.amount)}`);
-   if(existing.schedule!==values.schedule||existing.anchor!==values.anchor)parts.push(`${scheduleText(existing)} → ${scheduleText(values)}`);
+   if(existing.schedule!==values.schedule||existing.anchor!==values.anchor||(values.payDays&&scheduleText(existing)!==scheduleText(values)))parts.push(`${scheduleText(existing)} → ${scheduleText(values)}`);
    label=`${values.name} income updated`;detail=parts.length?parts.join(' · '):'No financial values changed';
  }else{label=`${values.name} income added`;detail=`${money(values.amount)} · ${scheduleText(values)}`}
  await commitAction(label,detail,async()=>{
@@ -1209,7 +1304,7 @@ $('incomeForm').addEventListener('submit',async e=>{
  });
  $('incomeDialog').close();e.target.reset();editingIncomeId=null;
 });
-$('removeIncomeBtn').addEventListener('click',async()=>{
+onWrite('removeIncomeBtn','click',async()=>{
  if(!editingIncomeId)return;
  const r=state.incomeRules.find(x=>x.id===editingIncomeId);if(!r)return;
  if(!confirm(`Remove “${r.name}” from recurring income? Future repeats stop. History and existing entries stay.`))return;
@@ -1228,7 +1323,7 @@ async function importSeedFile(f){
  }catch(err){alert('Could not import private data: '+err.message)}
 }
 $('seedImport').addEventListener('change',e=>importSeedFile(e.target.files[0]));
-$('startBlankBtn').addEventListener('click',async()=>{
+onWrite('startBlankBtn','click',async()=>{
  openMonths.clear();state=blankState();logActivity('Blank setup created','New local FlowMap data');await idbSet('state',state);renderAll();
 });
 
@@ -1313,7 +1408,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     const snapshot=structuredClone(source);
     snapshot.backupMeta=snapshot.backupMeta||{};
     snapshot.backupMeta.lastExportAt=exportedAt;
-    snapshot.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'0.9.0';
+    snapshot.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.0';
     snapshot.activity=Array.isArray(snapshot.activity)?snapshot.activity:[];
     snapshot.activity.unshift(structuredClone(activityEntry));
     snapshot.activity=snapshot.activity.slice(0,60);
@@ -1339,7 +1434,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     const payload={
       format:'flowmap-encrypted-v1',
       app:'FlowMap',
-      version:typeof APP_VERSION==='string'?APP_VERSION:'0.9.0',
+      version:typeof APP_VERSION==='string'?APP_VERSION:'1.0.0',
       salt:safeB64(salt),
       iv:safeB64(iv),
       data:safeB64(ct)
@@ -1356,7 +1451,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     if(!backup||!state)return;
     state.backupMeta=state.backupMeta||{};
     state.backupMeta.lastExportAt=backup.exportedAt;
-    state.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'0.9.0';
+    state.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.0';
     state.activity=Array.isArray(state.activity)?state.activity:[];
     if(!state.activity.some(x=>x?.id===backup.activityEntry.id)){
       state.activity.unshift(structuredClone(backup.activityEntry));
@@ -1445,7 +1540,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
   }
 
   for(const id of ['backupBtn','exportBackupBtn','backupBeforeResetBtn']){
-    $(id).addEventListener('click',exportBackup);
+    onWrite(id,'click',exportBackup);
   }
 })();
 
@@ -1483,7 +1578,7 @@ async function handleRestoreFile(f,input){
 $('restoreBackupInput').addEventListener('change',e=>handleRestoreFile(e.target.files[0],e.target));
 $('setupRestoreBackupInput').addEventListener('change',e=>handleRestoreFile(e.target.files[0],e.target));
 $('cancelRestoreBtn').addEventListener('click',()=>{$('restorePreviewDialog').close();pendingRestore=null});
-$('confirmRestoreBtn').addEventListener('click',async()=>{
+onWrite('confirmRestoreBtn','click',async()=>{
  if(!pendingRestore)return;
  const fileName=pendingRestore.fileName;
  if(state)prepareUndo('Restore backup',{preserveAudit:false});
@@ -1500,15 +1595,15 @@ $('resetBtn').addEventListener('click',()=>{
 });
 $('cancelResetBtn').addEventListener('click',()=>{$('resetDialog').close()});
 $('resetConfirmInput').addEventListener('input',()=>{$('confirmResetBtn').disabled=$('resetConfirmInput').value.trim().toUpperCase()!=='DELETE'});
-$('confirmResetBtn').addEventListener('click',async()=>{
+onWrite('confirmResetBtn','click',async()=>{
  if($('resetConfirmInput').value.trim().toUpperCase()!=='DELETE')return;
  await idbDel('state');
  try{await idbDel('snapshots')}catch(_){ }
  state=null;undoStack=[];$('resetDialog').close();renderAll();showToast('Local FlowMap data deleted',false);
 });
 
-$('undoLastActionBtn').addEventListener('click',undoLastAction);
-$('toastUndoBtn').addEventListener('click',undoLastAction);
+onWrite('undoLastActionBtn','click',undoLastAction);
+onWrite('toastUndoBtn','click',undoLastAction);
 
 function parseVersion(v){return String(v||'0').split('.').map(x=>parseInt(x,10)||0)}
 function compareVersions(a,b){
@@ -1535,7 +1630,7 @@ async function forceRefreshApp(trigger=null){
  btn.disabled=true;btn.textContent='Refreshing…';
  try{
    await armUpdateGuard(updateInfo.status==='available'?'app update':'force refresh');
-   if('caches' in window){for(const k of await caches.keys())if(k.startsWith('flowmap-shell-'))await caches.delete(k)}
+   // Keep the offline copy until the replacement worker has installed.
    if('serviceWorker' in navigator){for(const r of await navigator.serviceWorker.getRegistrations())if(r.scope===new URL('./',location.href).href)try{await r.update()}catch(_){ }}
    window.location.reload();
  }catch(err){

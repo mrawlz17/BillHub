@@ -1,11 +1,11 @@
-const CACHE='flowmap-shell-v0.9.0';
+const CACHE='flowmap-shell-v1.0.0';
 const ASSETS=[
-  './','./index.html','./styles.css?v=0.9.0','./finance-engine-1.0.4.js','./app.js?v=0.9.0','./manifest.webmanifest','./version.json',
+  './','./index.html','./styles.css?v=1.0.0','./finance-engine-1.0.5.js','./app.js?v=1.0.0','./manifest.webmanifest','./version.json',
   './icons/flowmap-64.png','./icons/flowmap-192.png','./icons/flowmap-512.png','./icons/apple-touch-icon.png','./icons/flowmap-mark.png'
 ];
 
 self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS.map(path=>new Request(path,{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
 
 self.addEventListener('activate',event=>{
@@ -16,13 +16,14 @@ self.addEventListener('activate',event=>{
   );
 });
 
+async function matchShell(request){return (await caches.open(CACHE)).match(request)}
 function networkFirst(request){
   return fetch(request,{cache:'no-store'}).then(response=>{
     if(response&&response.ok){
       const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(request,copy));
     }
     return response;
-  }).catch(()=>caches.match(request));
+  }).catch(()=>matchShell(request));
 }
 
 self.addEventListener('fetch',event=>{
@@ -32,13 +33,13 @@ self.addEventListener('fetch',event=>{
     event.respondWith(fetch(event.request,{cache:'no-store'}));return;
   }
   if(event.request.mode==='navigate'){
-    event.respondWith(networkFirst(event.request).then(r=>r||caches.match('./index.html').then(x=>x||caches.match('./'))));return;
+    event.respondWith(networkFirst(event.request).then(r=>r||matchShell('./index.html').then(x=>x||matchShell('./'))));return;
   }
   const isCore=url.origin===self.location.origin&&(
-    url.pathname.endsWith('/app.js')||url.pathname.endsWith('/finance-engine-1.0.4.js')||url.pathname.endsWith('/styles.css')
+    url.pathname.endsWith('/app.js')||url.pathname.endsWith('/finance-engine-1.0.5.js')||url.pathname.endsWith('/styles.css')
   );
   if(isCore){event.respondWith(networkFirst(event.request));return}
-  event.respondWith(caches.match(event.request).then(cached=>cached||fetch(event.request).then(response=>{
+  event.respondWith(matchShell(event.request).then(cached=>cached||fetch(event.request).then(response=>{
     if(response&&response.ok&&url.origin===self.location.origin){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy))}
     return response;
   })));
