@@ -1,8 +1,8 @@
 
 :root{
   color-scheme:dark;
-  --bg:#0e1014;--panel:#171a20;--panel2:#20242c;--panel3:#292e37;--line:#353b45;
-  --text:#f4f6f8;--muted:#9da6b2;--accent:#22c55e;--warn:#facc15;--danger:#ef4444;--info:#3b82f6;--purple:#8b5cf6;
+  --bg:#0d1117;--panel:#171d26;--panel2:#202a36;--panel3:#293545;--line:#324052;
+  --text:#f1f5f9;--muted:#9eafc4;--accent:#22c55e;--warn:#fbbf24;--danger:#f87171;--info:#60a5fa;--purple:#a78bfa;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -981,16 +981,16 @@ button:disabled{
 html,body{background:var(--bg)}
 body{background:radial-gradient(circle at 20% -10%,rgba(34,197,94,.07),transparent 30%),var(--bg)}
 .topbar{
-  background:rgba(14,16,20,.94);
+  background:rgba(13,17,23,.97);
   padding:11px 14px 9px;
 }
 .brand{display:flex;align-items:center;gap:9px;min-width:0}
-.brand-mark{width:38px;height:38px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(34,197,94,.16))}
+.brand-mark{width:38px;height:38px;object-fit:contain;border-radius:24%}
 .brand h1{display:flex;align-items:baseline;gap:0;font-size:25px;letter-spacing:-.04em}
 .brand-map{color:var(--accent)}
 .iconbtn{min-height:40px;padding:8px 13px}
 
-.panel,.card{background:linear-gradient(180deg,var(--panel),#15181e);border-color:var(--line)}
+.panel,.card{background:linear-gradient(180deg,var(--panel),#141b24);border-color:var(--line)}
 .hero-grid .card{position:relative;overflow:hidden}
 .hero-grid .card::before{content:'';position:absolute;left:0;right:0;top:0;height:2px;background:var(--line)}
 .hero-grid .card:nth-child(1)::before{background:var(--accent)}
@@ -1005,7 +1005,7 @@ button.secondary,.filebtn.secondary{background:var(--panel2);border-color:var(--
 button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239,68,68,.42)}
 .danger-outline{color:#ffb4b4!important;border-color:rgba(239,68,68,.42)!important;background:rgba(239,68,68,.08)!important}
 .negative{color:var(--danger)!important}.positive{color:var(--accent)!important}
-.bottomnav{background:rgba(16,18,22,.97)}
+.bottomnav{background:rgba(13,17,23,.97)}
 .bottomnav button.active{color:var(--accent)}
 
 .badge.pending{color:var(--warn);border-color:rgba(250,204,21,.42);background:rgba(250,204,21,.06)}
@@ -1034,11 +1034,11 @@ button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239
 .forecast-title-line>strong{font-size:15px}
 .forecast-net{font-size:12px;font-weight:800;white-space:nowrap}
 .forecast-summary-math{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:9px;overflow:hidden}
-.forecast-summary-math>div{background:#171b20;padding:7px 8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.forecast-summary-math>div{background:#171d26;padding:7px 8px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .forecast-summary-math span{font-size:8px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:750}
 .forecast-summary-math strong{font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .forecast-caret{position:absolute;right:12px;top:15px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--panel2);color:var(--info);font-weight:900;font-size:14px}
-.forecast-body{border-top:1px solid var(--line);background:#12151a}
+.forecast-body{border-top:1px solid var(--line);background:#101720}
 .forecast-body .month-cash-list{padding:0 10px}
 
 .reconcile-warning{margin-top:8px;padding:8px;border-radius:8px;border:1px solid rgba(250,204,21,.38);background:rgba(250,204,21,.07);color:#fbe58a;font-weight:750}
@@ -1050,7 +1050,7 @@ button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239
 .toast-undo{color:var(--purple)}
 
 @media(max-width:650px){
-  .brand-mark{width:34px;height:34px}
+  .brand-mark{width:39px;height:39px}
   .brand h1{font-size:23px}
   .forecast-summary{padding:10px}
   .forecast-toggle{padding-right:36px}
@@ -1082,7 +1082,7 @@ button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239
   padding:5px;
   border:1px solid var(--line);
   border-radius:13px;
-  background:rgba(14,16,20,.94);
+  background:rgba(13,17,23,.97);
   backdrop-filter:blur(16px);
 }
 .plan-tab{
@@ -1260,3 +1260,11 @@ button.danger{background:rgba(239,68,68,.16);color:#ffb4b4;border-color:rgba(239
 .pay-dates label{min-width:0}
 #payHint{grid-column:1/-1}
 #payHint:empty{display:none}
+
+.forecast-net.net-outflow{color:#dba4a8}
+#lowCard.under-minimum::before{background:var(--danger)}
+.month-low.negative,#lowCard.under-minimum .negative{color:#ff8181!important}
+.hero-grid .card.overdrawn{border-color:#fa6370;background:linear-gradient(120deg,#411e2b,#251a24)}
+.hero-grid .card.overdrawn::before{background:#ff5263}
+.overdrawn #currentBalance,.overdrawn #lowestBalance,.overdrawn #lowestBalanceFloor{color:#ffadb2!important}
+.month-low.overdrawn{background:#461f2b;color:#ffb5ba;border-left:3px solid #ff5263;border-radius:5px;padding:6px 8px;font-weight:700}

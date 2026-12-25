@@ -1,7 +1,7 @@
-const CACHE='flowmap-shell-v1.0.0';
+const CACHE='flowmap-shell-v1.0.1';
 const ASSETS=[
-  './','./index.html','./styles.css?v=1.0.0','./finance-engine-1.0.5.js','./app.js?v=1.0.0','./manifest.webmanifest','./version.json',
-  './icons/flowmap-64.png','./icons/flowmap-192.png','./icons/flowmap-512.png','./icons/apple-touch-icon.png','./icons/flowmap-mark.png'
+  './','./index.html','./styles.css?v=1.0.1','./finance-engine-1.0.5.js','./app.js?v=1.0.1','./manifest.webmanifest?v=1.0.1','./version.json',
+  './icons/flowmap-64.png?v=1.0.1','./icons/flowmap-192.png?v=1.0.1','./icons/flowmap-512.png?v=1.0.1','./icons/apple-touch-icon.png?v=1.0.1','./icons/flowmap-mark.png?v=1.0.1'
 ];
 
 self.addEventListener('install',event=>{

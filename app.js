@@ -1,4 +1,4 @@
-const APP_VERSION='1.0.0';
+const APP_VERSION='1.0.1';
 const DATA_SCHEMA_VERSION=1;
 const REQUIRED_FINANCE_ENGINE_VERSION='1.0.5';
 const FINANCE_ENGINE_FILE='finance-engine-1.0.5.js';
@@ -517,6 +517,7 @@ function monthlyLow(m){
 }
 function renderDashboard(){
  $('currentBalance').textContent=money(state.balance.amount);
+ $('currentBalance').closest('.card').classList.toggle('overdrawn',state.balance.amount<0);
  updateReminders();
  const p=projection(FORECAST_MONTHS);
  const buckets=monthBuckets(FORECAST_MONTHS);
@@ -528,6 +529,8 @@ function renderDashboard(){
  $('nextIncomeDate').textContent=ni?`${ni.name} · ${dstr(ni.date)}`:'—';
  const floor=minBalanceFloor();
  $('lowestBalance').textContent=money(p.low);
+ $('lowCard').classList.toggle('overdrawn',p.low<0);
+ $('lowCard').classList.toggle('under-minimum',p.low>=0&&p.low<floor);
  $('lowestBalance').className='metric '+(p.low<floor?'negative':p.low===floor?'below-floor':'positive');
  $('lowestBalanceDate').textContent=dstr(p.lowDate);
  const floorGap=p.low-floor;
@@ -538,7 +541,7 @@ function renderDashboard(){
    const current=index===0;
    const low=monthlyLow(m);
    const lowDate=low.entry?shortDate(low.entry.forecastDate||low.entry.date):'Opening';
-   const lowClass=low.amount<floor?'negative':low.amount===floor?'below-floor':'';
+   const lowClass=low.amount<0?'overdrawn':low.amount<floor?'negative':low.amount===floor?'below-floor':'';
    const open=openMonths.has(m.key);
    const titleBadge=current?'<span class="current-pill">Current</span>':(m.threePaySources.length?`<span class="payday-badge">3× ${m.threePaySources.join(', ')}</span>`:'');
    const toggleAttrs=`data-toggle-month="${m.key}" role="button" tabindex="0" aria-expanded="${open}"`;
@@ -546,7 +549,7 @@ function renderDashboard(){
      <div class="forecast-summary forecast-toggle" ${toggleAttrs}>
        <div class="forecast-summary-top">
          <div class="forecast-title-line"><strong>${m.longLabel}</strong>${titleBadge}</div>
-         <div class="forecast-net ${m.net<0?'negative':'positive'}">${m.net>=0?'+':''}${money(m.net)}</div>
+         <div class="forecast-net ${m.net<0?'net-outflow':'positive'}">${m.net>=0?'+':''}${money(m.net)}</div>
        </div>
        <div class="forecast-summary-math">
          <div><span>Start</span><strong>${money(m.opening)}</strong></div>
@@ -555,7 +558,7 @@ function renderDashboard(){
          <div><span>End</span><strong class="${m.ending<0?'negative':''}">${money(m.ending)}</strong></div>
        </div>
        <span class="forecast-caret" aria-hidden="true">${open?'−':'+'}</span>
-       <div class="month-low ${lowClass}">Low ${money(low.amount)} · ${lowDate}${low.amount<floor?' · Below minimum':''}</div>
+       <div class="month-low ${lowClass}">Low ${money(low.amount)} · ${lowDate}${low.amount<0?' · Below zero':low.amount<floor?' · Below minimum':''}</div>
      </div>
      <div class="forecast-body ${open?'':'hidden'}">
        <div class="month-cash-list">${m.items.length?m.items.map(x=>cashItemHTML(x)).join(''):'<div class="empty-month">No remaining entries</div>'}</div>
@@ -1408,7 +1411,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     const snapshot=structuredClone(source);
     snapshot.backupMeta=snapshot.backupMeta||{};
     snapshot.backupMeta.lastExportAt=exportedAt;
-    snapshot.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.0';
+    snapshot.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.1';
     snapshot.activity=Array.isArray(snapshot.activity)?snapshot.activity:[];
     snapshot.activity.unshift(structuredClone(activityEntry));
     snapshot.activity=snapshot.activity.slice(0,60);
@@ -1434,7 +1437,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     const payload={
       format:'flowmap-encrypted-v1',
       app:'FlowMap',
-      version:typeof APP_VERSION==='string'?APP_VERSION:'1.0.0',
+      version:typeof APP_VERSION==='string'?APP_VERSION:'1.0.1',
       salt:safeB64(salt),
       iv:safeB64(iv),
       data:safeB64(ct)
@@ -1451,7 +1454,7 @@ function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
     if(!backup||!state)return;
     state.backupMeta=state.backupMeta||{};
     state.backupMeta.lastExportAt=backup.exportedAt;
-    state.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.0';
+    state.backupMeta.lastExportVersion=typeof APP_VERSION==='string'?APP_VERSION:'1.0.1';
     state.activity=Array.isArray(state.activity)?state.activity:[];
     if(!state.activity.some(x=>x?.id===backup.activityEntry.id)){
       state.activity.unshift(structuredClone(backup.activityEntry));

@@ -1,13 +1,13 @@
-FlowMap 1.0.0  |  Finance engine 1.0.5
+FlowMap 1.0.1  |  Finance engine 1.0.5
 
 Update
 Keep an encrypted backup and the passphrase. Upload the extracted files
 together to the existing site, keeping icons/ intact. Use the same site,
 browser and profile. Stay online until the update finishes. In Settings,
-check for updates and confirm v1.0.0 and engine v1.0.5 Verified.
+check for updates and confirm v1.0.1 and engine v1.0.5 Verified.
 There is no need to reset data, clear site storage or restore a backup.
-Keep finance-engine-1.0.4.js available for older installations until all
-devices have updated. The new version uses finance-engine-1.0.5.js.
+The Pro visual update includes all five icon replacements. The installed
+name stays FlowMap. The finance engine is unchanged from v1.0.0.
 
 Home
 Tap Pending to review individual payments. Tap Lowest balance to open
